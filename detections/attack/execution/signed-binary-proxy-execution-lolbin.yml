@@ -1,0 +1,155 @@
+title: Signed Binary Proxy Execution via rundll32, regsvr32, or mshta With Remote or Script Payload
+id: 32808b25-b90f-585a-b5ec-6f833ddb0a8f
+status: experimental
+description: >
+  Detects Microsoft-signed utilities being used to execute code from a remote location, a
+  script host, or an unusual local path. These binaries are ubiquitous and signed, which is
+  precisely why they are used to proxy execution past controls that trust signatures; the
+  discriminator is the payload location and form, not the binary itself.
+references:
+  - https://attack.mitre.org/techniques/T1218/011/
+  - https://attack.mitre.org/techniques/T1218/010/
+  - https://attack.mitre.org/techniques/T1218/005/
+author: EMO
+date: 2026-06-26
+modified: 2026-08-30
+tags:
+  - attack.execution
+  - attack.stealth
+  - attack.t1218.011
+  - attack.t1218.010
+  - attack.t1218.005
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  selection_bin:
+    OriginalFileName:
+      - 'RUNDLL32.EXE'
+      - 'REGSVR32.EXE'
+      - 'MSHTA.EXE'
+  remote_payload:
+    CommandLine|contains:
+      - 'http://'
+      - 'https://'
+      - '\\\\'
+      - 'ftp://'
+  script_payload:
+    CommandLine|contains:
+      - 'javascript:'
+      - 'vbscript:'
+      - 'about:blank'
+      - 'RunHTMLApplication'
+      - 'scrobj.dll'
+      - 'GetObject('
+  user_writable_payload:
+    CommandLine|contains:
+      - '\Users\'
+      - '\ProgramData\'
+      - '\Windows\Temp\'
+      - '\AppData\'
+  condition: selection_bin and (remote_payload or script_payload or user_writable_payload)
+falsepositives:
+  - Installers invoking rundll32 against DLLs staged in a temporary directory
+  - Legacy applications registering components from a user profile
+  - Printer and driver installation routines
+level: high
+fields:
+  - Image
+  - CommandLine
+  - ParentImage
+  - User
+metadata:
+  ref: DE-ATK-0015
+  durability: technique
+  adversary_profile: [A, B]
+  platforms: [Windows]
+  environment_assumptions:
+    - "OriginalFileName is available (Sysmon); otherwise image-name matching is used with reduced durability"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0002, name: Execution}
+      - {id: TA0005, name: Stealth}
+    techniques:
+      - {id: T1218.011, name: "System Binary Proxy Execution: Rundll32"}
+      - {id: T1218.010, name: "System Binary Proxy Execution: Regsvr32"}
+      - {id: T1218.005, name: "System Binary Proxy Execution: Mshta"}
+  telemetry:
+    - source: "Sysmon"
+      identifier: "Event ID 1 with OriginalFileName"
+      default_state: "not-installed"
+      enabling_config: "docs/04 §3.2"
+      fields_used: [Image, OriginalFileName, CommandLine, ParentImage, User]
+      volume_class: high
+      retention_required_days: 90
+  false_positives:
+    - source: "Installers staging DLLs in temporary directories"
+      frequency: "daily"
+      discriminator: "Parent is msiexec.exe or a signed installer, and the DLL is signed by the same vendor"
+      handling: "Exclude by parent signer plus DLL signer pairing, not by path"
+    - source: "Printer and driver installation"
+      frequency: "weekly"
+      discriminator: "Command line references printui.dll or a driver store path with a Microsoft signature"
+      handling: "Exclude specific documented command-line forms"
+  tuning:
+    permitted:
+      - "Exclusion of specific documented installer command-line forms"
+      - "Exclusion by paired parent and payload signer for known installers"
+    forbidden:
+      - "Do not exclude rundll32.exe, regsvr32.exe, or mshta.exe generally"
+      - "Do not exclude payloads under AppData or ProgramData; those paths are the technique's landing zone"
+      - "Do not exclude on the basis of the utility being Microsoft-signed - that is the premise of the technique"
+  obfuscation_resistance: basic
+  severity_model:
+    base_impact: high
+    confidence: medium
+    modifiers:
+      - "+2 if the payload is remote (http, https, or UNC)"
+      - "+1 if the parent is an Office application, browser, or archive utility"
+      - "+1 if the executing user has no administrative role and the payload is in a user-writable path"
+      - "-1 if the parent is a signed installer and the payload carries the same signer"
+  triage:
+    - step: 1
+      question: "Where does the payload reside - remote, user-writable, or a signed vendor path?"
+      data: "CommandLine, file signature of the referenced payload"
+      if_yes: "Remote or user-writable - escalate to PB-0004"
+      if_no: "Signed vendor path with matching parent signer - close as FP-Installer"
+    - step: 2
+      question: "What is the parent process chain?"
+      data: "Process ancestry three levels up"
+      if_yes: "Office, browser, or archive utility - treat as post-delivery execution, isolate"
+      if_no: "Continue"
+    - step: 3
+      question: "Did the process make outbound connections or write executable content?"
+      data: "Sysmon EID 3 and EID 11 correlated on process GUID"
+      if_yes: "Escalate to P1, isolate, continue PB-0004"
+      if_no: "Collect the payload for analysis and escalate to Tier 2"
+  response:
+    playbook: playbooks/PB-0004-endpoint-malware-execution.md
+    soar_entrypoint: soar.playbooks.execution.handle_lolbin_proxy_execution
+    automation_class: contain-with-approval
+  validation:
+    status: validated
+    atomic_tests: ["T1218.011-1", "T1218.010-1", "T1218.005-1"]
+    independent_implementations: 3
+    notes: >
+      Validated with a remote scriptlet via regsvr32, an HTA launched from a UNC path, and
+      a rundll32 invocation of an exported function in a DLL staged under AppData.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 180
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=sysmon EventCode=1 OriginalFileName IN ("RUNDLL32.EXE","REGSVR32.EXE","MSHTA.EXE")
+    | search (CommandLine="*http*" OR CommandLine="*\\\\*" OR CommandLine="*javascript:*"
+              OR CommandLine="*vbscript:*" OR CommandLine="*scrobj.dll*"
+              OR CommandLine="*RunHTMLApplication*" OR CommandLine="*\\Users\\*"
+              OR CommandLine="*\\ProgramData\\*" OR CommandLine="*\\AppData\\*")
+    | table _time host User ParentImage Image CommandLine
+  elastic: |
+    process where event.type == "start" and
+      process.pe.original_file_name in ("RUNDLL32.EXE","REGSVR32.EXE","MSHTA.EXE") and
+      (process.command_line : ("*http*","*\\\\*","*javascript:*","*vbscript:*","*scrobj.dll*","*\\Users\\*","*\\ProgramData\\*","*\\AppData\\*"))

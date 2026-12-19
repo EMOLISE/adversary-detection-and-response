@@ -1,0 +1,174 @@
+title: PowerShell Invoked With Encoded, Compressed, or Execution-Policy-Bypassing Arguments
+id: d83ca119-9a93-5a92-94e3-9764d636bec8
+status: experimental
+description: >
+  Detects PowerShell invocation carrying an encoded command, a policy bypass, a hidden
+  window, or in-memory download-and-execute constructs. These argument patterns are
+  overwhelmingly associated with tooling that intends to avoid inspection; legitimate
+  administrative PowerShell rarely requires all of them together, and the combination is
+  the discriminator rather than any single flag.
+references:
+  - https://attack.mitre.org/techniques/T1059/001/
+  - https://attack.mitre.org/techniques/T1027/
+author: EMO
+date: 2026-06-25
+modified: 2026-08-30
+tags:
+  - attack.execution
+  - attack.stealth
+  - attack.t1059.001
+  - attack.t1027
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  selection_ps:
+    Image|endswith:
+      - '\powershell.exe'
+      - '\pwsh.exe'
+    OriginalFileName:
+      - 'PowerShell.EXE'
+      - 'pwsh.dll'
+  encoded:
+    CommandLine|contains:
+      - ' -enc '
+      - ' -EncodedCommand'
+      - ' -e '
+      - ' -ec '
+  bypass:
+    CommandLine|contains:
+      - '-ExecutionPolicy Bypass'
+      - '-ep bypass'
+      - '-exec bypass'
+      - '-nop'
+      - '-NoProfile'
+  hidden:
+    CommandLine|contains:
+      - '-w hidden'
+      - '-WindowStyle Hidden'
+      - '-noni'
+      - '-NonInteractive'
+  download:
+    CommandLine|contains:
+      - 'DownloadString'
+      - 'DownloadFile'
+      - 'DownloadData'
+      - 'Invoke-WebRequest'
+      - 'Net.WebClient'
+      - 'IEX('
+      - 'Invoke-Expression'
+      - 'FromBase64String'
+      - 'System.IO.Compression'
+  condition: selection_ps and (encoded or download or (bypass and hidden))
+falsepositives:
+  - Software deployment systems invoking PowerShell with bypass and hidden window
+  - Monitoring agents running encoded collection scripts
+  - Vendor installers that wrap PowerShell
+level: high
+fields:
+  - CommandLine
+  - ParentImage
+  - User
+  - ComputerName
+  - IntegrityLevel
+metadata:
+  ref: DE-ATK-0012
+  durability: technique
+  adversary_profile: [A, B]
+  platforms: [Windows]
+  environment_assumptions:
+    - "Command-line capture is enabled (4688 with command line, or Sysmon EID 1)"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0002, name: Execution}
+      - {id: TA0005, name: Stealth}
+    techniques:
+      - {id: T1059.001, name: "Command and Scripting Interpreter: PowerShell"}
+      - {id: T1027, name: "Obfuscated Files or Information"}
+  telemetry:
+    - source: "Sysmon / Windows Security"
+      identifier: "EID 1 / EID 4688 with command line"
+      default_state: "disabled"
+      enabling_config: "See docs/04 §3.1 for the 4688 command-line policy; Sysmon per §3.2"
+      fields_used: [Image, OriginalFileName, CommandLine, ParentImage, User, IntegrityLevel]
+      volume_class: high
+      retention_required_days: 90
+  fallback_logsource:
+    description: "PowerShell Script Block Logging (4104) provides the deobfuscated content and is strictly better where available; see DE-ATK-0013"
+    fidelity: enhanced
+  false_positives:
+    - source: "Software deployment (SCCM, Intune, PDQ)"
+      frequency: "hourly"
+      discriminator: "Parent image is the management agent, running from Program Files with the vendor signature"
+      handling: "Exclude by parent image path AND signer, never by parent process name alone"
+    - source: "Monitoring agent collection scripts"
+      frequency: "continuous"
+      discriminator: "Fixed encoded payload repeated identically across many hosts"
+      handling: "Exclude by the base64 payload hash after decoding and reviewing it once"
+  tuning:
+    permitted:
+      - "Exclusion by parent image full path plus signer for management agents"
+      - "Exclusion of specific decoded payload hashes after review"
+    forbidden:
+      - "Do not exclude by parent process name; an adversary can create a process with any name"
+      - "Do not exclude -EncodedCommand generally - it is the primary signal"
+      - "Do not exclude execution under SYSTEM; post-escalation activity runs as SYSTEM"
+  obfuscation_resistance: basic
+  severity_model:
+    base_impact: high
+    confidence: medium
+    modifiers:
+      - "+1 if the parent is an Office application, browser, or archive utility"
+      - "+1 if the decoded payload contains download or injection constructs"
+      - "+1 if a network connection follows within 60 seconds"
+      - "-1 if the parent is an attested management agent"
+  triage:
+    - step: 1
+      question: "Decode the base64 payload. What does the script actually do?"
+      data: "CommandLine field; decode UTF-16LE base64"
+      if_yes: "Download, injection, credential access, or discovery present - escalate to PB-0004"
+      if_no: "Benign administrative content - continue"
+    - step: 2
+      question: "Is the parent an attested management agent by full path and signer?"
+      data: "Parent image path, signature, approved-tools inventory"
+      if_yes: "Close as FP-Deployment and add a payload-hash exclusion if recurring"
+      if_no: "Continue at high priority"
+    - step: 3
+      question: "Did the process establish a network connection or spawn children?"
+      data: "Sysmon EID 3 and EID 1 correlated on process GUID"
+      if_yes: "Isolate the host and escalate to PB-0004"
+      if_no: "Collect the payload, escalate to Tier 2"
+  response:
+    playbook: playbooks/PB-0004-endpoint-malware-execution.md
+    soar_entrypoint: soar.playbooks.execution.handle_encoded_powershell
+    automation_class: contain-with-approval
+  validation:
+    status: validated
+    atomic_tests: ["T1059.001-1", "T1059.001-2", "T1027-2"]
+    independent_implementations: 3
+    notes: >
+      Validated with an encoded download cradle, a compressed and base64-wrapped script,
+      and an in-memory expression invocation, executed from three different parent
+      processes to confirm parent independence.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 180
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=sysmon EventCode=1 (Image="*\\powershell.exe" OR Image="*\\pwsh.exe" OR OriginalFileName="PowerShell.EXE")
+    | eval enc=if(match(CommandLine,"(?i)\s-e(nc|ncodedcommand|c)?\s"),1,0)
+    | eval dl=if(match(CommandLine,"(?i)(DownloadString|DownloadFile|DownloadData|Invoke-WebRequest|Net\.WebClient|IEX\(|FromBase64String)"),1,0)
+    | eval byp=if(match(CommandLine,"(?i)(-ep\s+bypass|-exec\s+bypass|-executionpolicy\s+bypass|-nop|-noprofile)"),1,0)
+    | eval hid=if(match(CommandLine,"(?i)(-w\s+hidden|-windowstyle\s+hidden|-noni|-noninteractive)"),1,0)
+    | where enc=1 OR dl=1 OR (byp=1 AND hid=1)
+    | table _time host User ParentImage CommandLine enc dl byp hid
+  sentinel_kql: |
+    DeviceProcessEvents
+    | where FileName in~ ("powershell.exe","pwsh.exe")
+    | where ProcessCommandLine matches regex @"(?i)\s-e(nc|ncodedcommand|c)?\s"
+         or ProcessCommandLine has_any ("DownloadString","DownloadFile","Invoke-WebRequest","Net.WebClient","IEX(","FromBase64String")
+         or (ProcessCommandLine matches regex @"(?i)-e(xec|p)?\s+bypass" and ProcessCommandLine matches regex @"(?i)-w(indowstyle)?\s+hidden")
+    | project Timestamp, DeviceName, AccountName, InitiatingProcessFolderPath, ProcessCommandLine

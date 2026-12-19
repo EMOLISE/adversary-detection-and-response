@@ -1,0 +1,125 @@
+title: Model Serving Degradation Consistent With Chaff Injection or Context Flooding
+id: 83aa7833-7481-5f30-8409-f4db17bb5539
+status: experimental
+description: >
+  Detects a rise in inference latency, queue depth, or error rate coinciding with a change in
+  request characteristics - unusually large contexts, malformed inputs, or a concentrated
+  source. This separates an availability attack against the AI service from ordinary demand
+  growth, which is the distinction that determines the response.
+references:
+  - https://atlas.mitre.org/techniques/AML.T0029
+  - https://atlas.mitre.org/techniques/AML.T0046
+author: EMO
+date: 2026-08-09
+modified: 2026-08-30
+tags:
+  - atlas.impact
+  - atlas.aml.t0029
+  - atlas.aml.t0046
+logsource:
+  product: ai_platform
+  service: model_serving
+detection:
+  selection:
+    metric:
+      - 'inference_latency_p95'
+      - 'queue_depth'
+      - 'error_rate'
+  condition: selection
+  timeframe: 15m
+falsepositives:
+  - Organic demand growth
+  - Infrastructure degradation unrelated to input
+  - Model version changes altering performance characteristics
+level: medium
+fields:
+  - model.name
+  - metric
+  - value
+  - baseline
+  - top_source_share
+metadata:
+  ref: DE-ATL-0027
+  durability: behavioural
+  adversary_profile: [D1, D2]
+  platforms: [Model serving]
+  environment_assumptions:
+    - "Serving metrics and request characteristics are correlatable on model and time"
+    - "Per-model performance baselines exist"
+  mitre:
+    framework: atlas
+    version: "current"
+    tactics:
+      - {id: AML.TA0011, name: Impact}
+    techniques:
+      - {id: AML.T0029, name: "Denial of AI Service"}
+      - {id: AML.T0046, name: "Spamming AI System with Chaff Data"}
+  telemetry:
+    - source: "Model serving platform"
+      identifier: "Latency, queue depth, and error metrics with request characteristics"
+      default_state: "partial"
+      enabling_config: "Route serving metrics to the SIEM alongside gateway logs so that performance and input characteristics can be correlated; these are commonly held in separate systems, which prevents this correlation"
+      fields_used: [model, metric, value, request_size_p95, source_distribution]
+      volume_class: low
+      retention_required_days: 180
+  false_positives:
+    - source: "Organic demand growth"
+      frequency: "continuous"
+      discriminator: "Source distribution is unchanged and request characteristics are stable; only volume rose"
+      handling: "Require a change in request characteristics or source concentration alongside the degradation"
+  tuning:
+    permitted:
+      - "Baseline updates following capacity or model changes"
+    forbidden:
+      - "Do not suppress on the basis that the service remained available - degradation short of outage is still the attack's effect"
+  severity_model:
+    base_impact: medium
+    confidence: low
+    modifiers:
+      - "+2 if a single source accounts for a disproportionate share of requests"
+      - "+2 if request context sizes rose sharply alongside the degradation"
+      - "+1 if the affected model is business critical"
+      - "-2 if a model version change coincides with the degradation"
+  triage:
+    - step: 1
+      question: "Did request characteristics change alongside the degradation?"
+      data: "Request size distribution before and during"
+      if_yes: "Continue as a suspected input-driven attack"
+      if_no: "Route to platform engineering as a capacity or infrastructure issue"
+    - step: 2
+      question: "Is the traffic concentrated on a small number of sources?"
+      data: "Source distribution"
+      if_yes: "Apply per-source rate and context-size limits, then escalate to PB-0012"
+      if_no: "Distributed - engage the upstream provider and apply global protections"
+    - step: 3
+      question: "Is the business impact material?"
+      data: "Downstream application error rates and business metrics"
+      if_yes: "Declare an availability incident and follow the service-degradation procedure"
+      if_no: "Apply limits and monitor"
+  response:
+    playbook: playbooks/PB-0012-ai-system-compromise.md
+    soar_entrypoint: soar.playbooks.ai_impact.handle_service_degradation
+    automation_class: enrich
+  validation:
+    status: validated
+    atomic_tests: ["ATLAS-IM-002"]
+    independent_implementations: 2
+    notes: >
+      Validated in the lab by submitting maximal-context requests at volume and by submitting
+      malformed inputs at volume, confirming both produce the correlated degradation and
+      characteristic-change signature.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 90
+    last_reviewed: 2026-08-30
+  expressiveness:
+    sigma_complete: false
+    reason: "Requires correlation of serving metrics with request characteristics over time"
+    authoritative_implementation: conversions.splunk
+conversions:
+  splunk: |
+    index=ai_serving
+    | timechart span=15m avg(inference_latency_p95) AS latency, avg(queue_depth) AS queue,
+              avg(error_rate) AS errors, avg(request_size_p95) AS req_size by model
+    | eval latency_ratio=latency/baseline_latency, size_ratio=req_size/baseline_req_size
+    | where latency_ratio > 2 AND (size_ratio > 1.5 OR errors > 0.05)

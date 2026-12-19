@@ -1,0 +1,162 @@
+title: External Scanning of Internet-Facing Assets Followed by Authentication Attempts From the Same Source
+id: 603991fd-617d-5c3b-a94d-76582b04605f
+status: experimental
+description: >
+  Detects a source address that first performs broad probing of internet-facing services
+  (many distinct destination ports or paths, high 4xx/RST ratio) and subsequently submits
+  authentication attempts against one of the probed services within the same day. The
+  transition from undirected probing to directed authentication is what distinguishes a
+  targeted operator from ambient internet background scanning.
+references:
+  - https://attack.mitre.org/techniques/T1595/002/
+  - https://attack.mitre.org/techniques/T1590/
+author: EMO
+date: 2026-06-14
+modified: 2026-08-30
+tags:
+  - attack.reconnaissance
+  - attack.t1595.002
+  - attack.t1590
+logsource:
+  category: firewall
+  product: network
+detection:
+  probe_activity:
+    action: 'denied'
+    direction: 'inbound'
+  auth_activity:
+    dest_service:
+      - 'vpn'
+      - 'owa'
+      - 'citrix'
+      - 'rdgateway'
+  condition: probe_activity and auth_activity
+  timeframe: 24h
+falsepositives:
+  - Contracted external penetration testing and authorised red team infrastructure
+  - Vulnerability scanning services subscribed to by the organisation
+  - Shared-egress consumer ISP addresses where one subscriber scans and another authenticates
+level: medium
+fields:
+  - src_ip
+  - src_asn
+  - dest_port_count
+  - dest_service
+  - auth_result
+  - username
+metadata:
+  ref: DE-ATK-0001
+  durability: behavioural
+  adversary_profile: [A, B]
+  platforms: [Network]
+  environment_assumptions:
+    - "Perimeter firewall logs are ingested with both allowed and denied inbound flows"
+    - "Authentication events from the VPN, reverse proxy and Exchange front-end are correlatable to source IP"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0043, name: Reconnaissance}
+    techniques:
+      - {id: T1595.002, name: "Active Scanning: Vulnerability Scanning"}
+      - {id: T1590, name: "Gather Victim Network Information"}
+  telemetry:
+    - source: "Perimeter firewall"
+      identifier: "Inbound flow logs (allow and deny)"
+      default_state: "enabled"
+      enabling_config: "Ensure deny logging is enabled on internet-facing policies; many deployments log allows only, which removes the probing half of this detection"
+      fields_used: [src_ip, dest_ip, dest_port, action, bytes]
+      volume_class: very-high
+      retention_required_days: 90
+    - source: "Remote access / reverse proxy authentication"
+      identifier: "VPN and application proxy auth events"
+      default_state: "enabled"
+      enabling_config: "Forward authentication events including source IP; several appliances omit source IP by default in syslog templates"
+      fields_used: [src_ip, username, auth_result, service]
+      volume_class: medium
+      retention_required_days: 90
+  false_positives:
+    - source: "Authorised external testing"
+      frequency: "quarterly, scheduled"
+      discriminator: "Source address appears on the current testing authorisation record in data/approved_tools.yml"
+      handling: "Suppress by source address for the duration of the engagement only; time-bound the suppression"
+    - source: "Internet background radiation"
+      frequency: "continuous"
+      discriminator: "Background scanning rarely proceeds to authentication with a valid username format for this organisation"
+      handling: "Require the authentication stage; do not alert on probing alone"
+  tuning:
+    permitted:
+      - "Time-bounded suppression of authorised testing source ranges"
+      - "Exclusion of contracted scanning vendor ranges attested in the approved-tools inventory"
+    forbidden:
+      - "Do not suppress entire hosting-provider or cloud ASNs; adversary infrastructure is predominantly hosted there and this exclusion removes most true positives"
+      - "Do not permanently suppress a testing source address after the engagement ends"
+  severity_model:
+    base_impact: medium
+    confidence: medium
+    modifiers:
+      - "+1 if the authentication attempt succeeded"
+      - "+1 if the source ASN is a bulletproof or anonymising provider"
+      - "-1 if the source appears in the current authorised-testing record"
+  triage:
+    - step: 1
+      question: "Is the source address listed in the current external testing authorisation?"
+      data: "data/approved_tools.yml, engagement records"
+      if_yes: "Close as FP-AuthorisedTesting; verify engagement dates cover today"
+      if_no: "Continue"
+    - step: 2
+      question: "Did any authentication attempt from this source succeed?"
+      data: "VPN/proxy authentication events for the source IP over 24h"
+      if_yes: "Escalate to PB-0003; treat as potential valid-account access and pivot on the account"
+      if_no: "Continue"
+    - step: 3
+      question: "Are the attempted usernames in a format matching this organisation's convention?"
+      data: "Directory naming convention, attempted username list"
+      if_yes: "Indicates prior enumeration; raise to medium-high and check for correlated OWA/Entra enumeration"
+      if_no: "Likely opportunistic; record and close as FP-BackgroundScanning"
+  response:
+    playbook: playbooks/PB-0001-external-access-attempt.md
+    soar_entrypoint: soar.playbooks.reconnaissance.handle_external_scanning
+    automation_class: enrich
+  validation:
+    status: logic-reviewed
+    atomic_tests: []
+    independent_implementations: 0
+    notes: >
+      Validated against synthetic firewall and VPN authentication data generated in the lab
+      to confirm the correlation logic and window behaviour. The behaviour itself originates
+      outside the defended estate and was not executed against production infrastructure.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 180
+    last_reviewed: 2026-08-30
+  expressiveness:
+    sigma_complete: false
+    reason: "Requires a two-stage correlation with distinct-count aggregation over a 24 hour window"
+    authoritative_implementation: conversions.splunk
+conversions:
+  splunk: |
+    index=firewall direction=inbound
+    | stats dc(dest_port) AS port_count, count AS flow_count,
+            sum(eval(action="denied")) AS deny_count by src_ip, _time span=1h
+    | where port_count >= 15 AND (deny_count / flow_count) > 0.8
+    | fields src_ip
+    | join type=inner src_ip
+        [ search index=auth service IN ("vpn","owa","citrix","rdgateway") earliest=-24h
+          | stats count AS auth_attempts, values(user) AS users,
+                  sum(eval(result="success")) AS successes by src_ip ]
+    | eval severity=if(successes>0,"high","medium")
+    | table _time src_ip port_count deny_count auth_attempts successes users severity
+  sentinel_kql: |
+    let probe = CommonSecurityLog
+      | where DeviceAction == "deny" and CommunicationDirection == "Inbound"
+      | summarize PortCount = dcount(DestinationPort), Denies = count()
+                by SourceIP, bin(TimeGenerated, 1h)
+      | where PortCount >= 15 and Denies > 50
+      | distinct SourceIP;
+    SigninLogs
+    | where TimeGenerated > ago(24h)
+    | where IPAddress in (probe)
+    | summarize Attempts = count(), Successes = countif(ResultType == 0),
+                Users = make_set(UserPrincipalName, 20) by IPAddress
+    | extend Severity = iff(Successes > 0, "High", "Medium")

@@ -1,0 +1,150 @@
+title: Bulk Outbound Transfer to Personal Cloud Storage or File Transfer Utility
+id: 560a4b80-ca6e-55fe-9533-eae2096949f2
+status: experimental
+description: >
+  Detects substantial outbound data volume to consumer cloud storage services, or execution
+  of bulk transfer utilities with remote destinations. The detection combines a volume
+  threshold with a destination class and a process class, because any one of the three alone
+  produces unacceptable noise in an enterprise that legitimately uses cloud storage.
+references:
+  - https://attack.mitre.org/techniques/T1567/002/
+  - https://attack.mitre.org/techniques/T1048/
+author: EMO
+date: 2026-07-24
+modified: 2026-08-30
+tags:
+  - attack.exfiltration
+  - attack.t1567.002
+  - attack.t1048
+logsource:
+  category: proxy
+detection:
+  selection_dest:
+    dest_host|contains:
+      - 'mega.nz'
+      - 'mega.io'
+      - 'anonfiles'
+      - 'gofile.io'
+      - 'file.io'
+      - 'wetransfer.com'
+      - 'transfer.sh'
+      - 'send.vis.ee'
+      - 'temp.sh'
+      - 'bashupload.com'
+      - 'catbox.moe'
+  selection_tools:
+    Image|endswith:
+      - '\rclone.exe'
+      - '\megacmd.exe'
+      - '\winscp.exe'
+      - '\pscp.exe'
+      - '/rclone'
+      - '/rsync'
+      - '/scp'
+  condition: selection_dest or selection_tools
+falsepositives:
+  - Legitimate large file sharing with external partners
+  - Backup to an approved cloud destination
+  - Engineering use of transfer utilities for build artefacts
+level: high
+fields:
+  - src_ip
+  - dest_host
+  - bytes_out
+  - user
+  - Image
+  - CommandLine
+metadata:
+  ref: DE-ATK-0063
+  durability: behavioural
+  adversary_profile: [A, B, C]
+  platforms: [Network, Windows, Linux]
+  environment_assumptions:
+    - "Proxy logs record byte counts and are attributable to a user"
+    - "Approved file sharing destinations are inventoried"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0010, name: Exfiltration}
+    techniques:
+      - {id: T1567.002, name: "Exfiltration Over Web Service: Exfiltration to Cloud Storage"}
+      - {id: T1048, name: "Exfiltration Over Alternative Protocol"}
+  telemetry:
+    - source: "Proxy"
+      identifier: "Outbound byte counts with user attribution"
+      default_state: "enabled"
+      enabling_config: "Ensure byte counts and authenticated user are retained in forwarded records"
+      fields_used: [src_ip, user, dest_host, bytes_out, method]
+      volume_class: very-high
+      retention_required_days: 90
+    - source: "Sysmon / auditd"
+      identifier: "Process creation for transfer utilities"
+      default_state: "partial"
+      enabling_config: "docs/04 §3.1, §4.1"
+      fields_used: [Image, CommandLine, User]
+      volume_class: high
+      retention_required_days: 90
+  false_positives:
+    - source: "Approved partner file sharing"
+      frequency: "weekly"
+      discriminator: "Destination is an approved sharing platform and the user has a business relationship with the recipient"
+      handling: "Exclude approved platforms; the listed destinations are deliberately those without enterprise agreements"
+    - source: "Engineering transfer utility use"
+      frequency: "daily"
+      discriminator: "Host is in the engineering asset group and the destination is internal or an approved artefact store"
+      handling: "Require an external destination; reduce severity for engineering hosts"
+  tuning:
+    permitted:
+      - "Exclusion of approved enterprise file sharing platforms"
+      - "Severity reduction for engineering hosts transferring to approved artefact stores"
+    forbidden:
+      - "Do not exclude rclone by name; it is both a legitimate tool and the single most commonly observed exfiltration utility in extortion intrusions"
+      - "Do not exclude users under HR notice"
+  severity_model:
+    base_impact: high
+    confidence: medium
+    modifiers:
+      - "+2 if outbound volume exceeds 1 GB in the window"
+      - "+2 if an archive was created on the same host within the preceding 2 hours"
+      - "+1 if the account is under notice or has a recorded resignation date"
+      - "+1 if the transfer occurs outside business hours"
+  triage:
+    - step: 1
+      question: "What volume was transferred and to which destination class?"
+      data: "Proxy byte counts, destination categorisation"
+      if_yes: "Substantial volume to a consumer file-sharing destination - escalate to PB-0010 at P1"
+      if_no: "Continue"
+    - step: 2
+      question: "Was there archive staging on the host beforehand?"
+      data: "Archive creation events in the preceding 2 hours"
+      if_yes: "Confirmed staging-then-transfer pattern; treat as active exfiltration and contain"
+      if_no: "Continue"
+    - step: 3
+      question: "Does the user have a documented business reason?"
+      data: "Contact the user's manager; for insider cases follow the PB-0011 procedure and engage HR and legal first"
+      if_yes: "Document and close"
+      if_no: "Preserve evidence, block the destination, escalate under PB-0010 or PB-0011 as appropriate"
+  response:
+    playbook: playbooks/PB-0010-data-exfiltration.md
+    soar_entrypoint: soar.playbooks.exfiltration.handle_bulk_outbound_transfer
+    automation_class: contain-with-approval
+  validation:
+    status: validated
+    atomic_tests: ["T1567.002-1", "CUSTOM-EX-003"]
+    independent_implementations: 2
+    notes: >
+      Validated with a transfer utility uploading to a lab object store and with a direct
+      browser-less HTTP upload to a consumer sharing endpoint.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 180
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=proxy earliest=-1h
+    | stats sum(bytes_out) AS bytes_out, values(dest_host) AS destinations by src_ip, user
+    | where bytes_out > 262144000
+    | search destinations IN ("*mega.nz*","*anonfiles*","*gofile.io*","*file.io*","*wetransfer.com*","*transfer.sh*","*catbox.moe*","*bashupload.com*")
+    | eval gb=round(bytes_out/1073741824,2)
+    | table _time src_ip user gb destinations

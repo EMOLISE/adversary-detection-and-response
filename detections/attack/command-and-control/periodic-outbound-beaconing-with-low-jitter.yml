@@ -1,0 +1,137 @@
+title: Periodic Outbound Connections With Low Jitter and Consistent Payload Size
+id: 11b2b354-44c1-5d69-b986-7cb0289ebd6e
+status: experimental
+description: >
+  Detects a host making repeated outbound connections to the same destination at highly
+  regular intervals with consistent request sizes. Command and control channels must poll,
+  and polling produces periodicity that human and most application traffic does not exhibit
+  over long windows. The detection targets the timing structure rather than any destination
+  indicator.
+references:
+  - https://attack.mitre.org/techniques/T1071/001/
+  - https://attack.mitre.org/techniques/T1573/
+author: EMO
+date: 2026-07-22
+modified: 2026-08-30
+tags:
+  - attack.command-and-control
+  - attack.t1071.001
+  - attack.t1573
+logsource:
+  category: proxy
+detection:
+  selection:
+    direction: 'outbound'
+  condition: selection
+  timeframe: 24h
+falsepositives:
+  - Software update checks and telemetry agents
+  - Monitoring and heartbeat traffic
+  - Certificate revocation and time synchronisation
+  - Long-polling application protocols
+level: medium
+fields:
+  - src_ip
+  - dest_host
+  - bytes_out
+  - user_agent
+  - interval_seconds
+metadata:
+  ref: DE-ATK-0059
+  durability: behavioural
+  adversary_profile: [A, B]
+  platforms: [Network]
+  environment_assumptions:
+    - "Proxy or firewall logs record per-connection timestamps and byte counts"
+    - "A destination allow-list of known update and telemetry endpoints is maintained"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0011, name: Command and Control}
+    techniques:
+      - {id: T1071.001, name: "Application Layer Protocol: Web Protocols"}
+      - {id: T1573, name: "Encrypted Channel"}
+  telemetry:
+    - source: "Proxy / egress firewall"
+      identifier: "Connection records with timestamps and byte counts"
+      default_state: "enabled"
+      enabling_config: "Retain per-connection records rather than aggregated summaries; aggregation destroys the timing structure this detection relies on"
+      fields_used: [src_ip, dest_host, dest_ip, bytes_out, bytes_in, user_agent, timestamp]
+      volume_class: very-high
+      retention_required_days: 30
+  false_positives:
+    - source: "Update and telemetry agents"
+      frequency: "continuous"
+      discriminator: "Destination is a known vendor endpoint and the source population is the whole estate rather than a small set of hosts"
+      handling: "Exclude by destination for inventoried endpoints; additionally require that the destination is contacted by fewer than a threshold proportion of hosts"
+  tuning:
+    permitted:
+      - "Exclusion of inventoried vendor update and telemetry destinations"
+      - "Prevalence filtering so that destinations contacted by most of the estate are deprioritised"
+    forbidden:
+      - "Do not exclude destinations solely because they are hosted on a major cloud or CDN provider"
+      - "Do not exclude HTTPS traffic because content is unavailable - the timing structure does not require content"
+  severity_model:
+    base_impact: medium
+    confidence: low
+    modifiers:
+      - "+2 if the destination is contacted by only one or two hosts in the estate"
+      - "+2 if the initiating process is an interpreter, a LOLBin, or an unsigned binary"
+      - "+1 if the destination domain was registered recently"
+      - "+1 if the user agent is absent, malformed, or inconsistent with the initiating process"
+  triage:
+    - step: 1
+      question: "How many hosts in the estate contact this destination?"
+      data: "Prevalence query across proxy logs"
+      if_yes: "Widespread - likely a vendor service; verify and add to the inventory"
+      if_no: "One or two hosts - continue at elevated priority"
+    - step: 2
+      question: "Which process on the host initiated the connections?"
+      data: "Endpoint network telemetry correlated on host, destination, and time"
+      if_yes: "Interpreter, LOLBin, or unsigned binary - escalate to PB-0004 at P1 and isolate"
+      if_no: "Continue"
+    - step: 3
+      question: "What is the domain's registration age and hosting profile?"
+      data: "Enrichment for the destination"
+      if_yes: "Recently registered or associated with prior malicious activity - block and escalate"
+      if_no: "Record, monitor, and re-evaluate in 7 days"
+  response:
+    playbook: playbooks/PB-0004-endpoint-malware-execution.md
+    soar_entrypoint: soar.playbooks.command_and_control.handle_beaconing
+    automation_class: enrich
+  validation:
+    status: validated
+    atomic_tests: ["CUSTOM-C2-001"]
+    independent_implementations: 2
+    notes: >
+      Validated with two lab beacon implementations, one at a fixed 60-second interval and
+      one at 300 seconds with 15 percent jitter, confirming detection at both jitter levels.
+      A third implementation using 50 percent jitter was not detected, which is recorded
+      here as a known limit of the approach rather than omitted.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 180
+    last_reviewed: 2026-08-30
+  expressiveness:
+    sigma_complete: false
+    reason: "Requires statistical analysis of inter-arrival times and payload size variance"
+    authoritative_implementation: conversions.splunk
+conversions:
+  splunk: |
+    index=proxy direction=outbound earliest=-24h
+    | sort 0 src_ip dest_host _time
+    | streamstats current=f last(_time) AS prev_time by src_ip dest_host
+    | eval interval=_time-prev_time
+    | where interval > 0
+    | stats count AS connections, avg(interval) AS mean_interval,
+            stdev(interval) AS stdev_interval, avg(bytes_out) AS mean_bytes,
+            stdev(bytes_out) AS stdev_bytes, dc(src_ip) AS host_prevalence
+        by src_ip, dest_host
+    | where connections >= 24 AND mean_interval > 20
+    | eval jitter_ratio=stdev_interval/mean_interval
+    | eval size_ratio=stdev_bytes/(mean_bytes+1)
+    | where jitter_ratio < 0.20 AND size_ratio < 0.30
+    | lookup known_telemetry_destinations host AS dest_host OUTPUT vendor
+    | where isnull(vendor)
+    | table src_ip dest_host connections mean_interval jitter_ratio mean_bytes size_ratio

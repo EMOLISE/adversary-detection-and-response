@@ -1,0 +1,119 @@
+title: UAC Bypass via Registry Hijack of an Auto-Elevating Binary
+id: a73e4416-6fd0-5c50-92ab-3bfc6fa5e8bc
+status: experimental
+description: >
+  Detects the registry writes used to hijack auto-elevating Windows binaries for UAC
+  bypass, and the resulting elevated child process. The technique family relies on
+  redirecting a protocol or shell-open handler that an auto-elevating binary consults, so
+  the registry write is the durable observable rather than any specific binary name.
+references:
+  - https://attack.mitre.org/techniques/T1548/002/
+author: EMO
+date: 2026-07-03
+modified: 2026-08-30
+tags:
+  - attack.privilege-escalation
+  - attack.stealth
+  - attack.t1548.002
+logsource:
+  product: windows
+  category: registry_set
+detection:
+  selection_hijack_keys:
+    TargetObject|contains:
+      - '\Software\Classes\ms-settings\shell\open\command'
+      - '\Software\Classes\mscfile\shell\open\command'
+      - '\Software\Classes\exefile\shell\open\command'
+      - '\Software\Classes\Folder\shell\open\command'
+      - '\Software\Classes\AppX82a6gwre4fdg3bt635tn5ctqjf8msdd2\Shell\open\command'
+      - '\Software\Classes\CLSID\{3E5FC7F9-9A51-4367-9063-A120244FBEC7}'
+  filter_delete:
+    EventType: 'DeleteValue'
+  condition: selection_hijack_keys and not filter_delete
+falsepositives:
+  - File association changes made by installers
+  - Enterprise application registration writing shell open commands
+level: high
+fields:
+  - TargetObject
+  - Details
+  - Image
+  - User
+metadata:
+  ref: DE-ATK-0027
+  durability: technique
+  adversary_profile: [A, B]
+  platforms: [Windows]
+  environment_assumptions:
+    - "Sysmon registry auditing includes HKCU Software\\Classes subkeys"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0004, name: Privilege Escalation}
+      - {id: TA0005, name: Stealth}
+    techniques:
+      - {id: T1548.002, name: "Abuse Elevation Control Mechanism: Bypass User Account Control"}
+  telemetry:
+    - source: "Sysmon"
+      identifier: "Event ID 13 (RegistryEvent value set)"
+      default_state: "not-installed"
+      enabling_config: "Extend the RegistryEvent include group with Software\\Classes shell open command paths"
+      fields_used: [TargetObject, Details, Image, User, EventType]
+      volume_class: medium
+      retention_required_days: 180
+  false_positives:
+    - source: "Installers registering file associations"
+      frequency: "weekly"
+      discriminator: "Writing process is a signed installer and the affected class is a document type rather than ms-settings or mscfile"
+      handling: "Restrict the rule to the enumerated auto-elevation-relevant classes, as written"
+  tuning:
+    permitted:
+      - "Exclusion of specific document-type class registrations written by signed installers"
+    forbidden:
+      - "Do not exclude ms-settings or mscfile class writes under any circumstances - they have no legitimate per-user use"
+      - "Do not exclude writes performed by explorer.exe; injected code frequently writes from a legitimate host process"
+  severity_model:
+    base_impact: high
+    confidence: high
+    modifiers:
+      - "+1 if an auto-elevating binary executes within 60 seconds of the write"
+      - "+1 if the value data references an interpreter or a user-writable path"
+      - "+1 if the registry value is deleted shortly after execution, indicating cleanup"
+  triage:
+    - step: 1
+      question: "What command was written into the hijacked key?"
+      data: "Details field of the registry event"
+      if_yes: "Interpreter or user-writable path - escalate to PB-0004 at P1"
+      if_no: "Continue"
+    - step: 2
+      question: "Did an auto-elevating binary run shortly afterwards, producing an elevated child?"
+      data: "Process creation events within 120 seconds, IntegrityLevel of children"
+      if_yes: "Confirmed UAC bypass with elevation achieved - isolate the host"
+      if_no: "Attempt may have failed; still treat as adversary activity and investigate the writing process"
+  response:
+    playbook: playbooks/PB-0004-endpoint-malware-execution.md
+    soar_entrypoint: soar.playbooks.privilege_escalation.handle_uac_bypass
+    automation_class: contain-auto
+  validation:
+    status: validated
+    atomic_tests: ["T1548.002-1", "T1548.002-4"]
+    independent_implementations: 2
+    notes: >
+      Validated with an ms-settings handler hijack invoked through an auto-elevating
+      settings binary, and with an mscfile handler hijack invoked through the management
+      console, confirming the registry write is detected in both variants.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 180
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=sysmon EventCode=13
+      TargetObject IN ("*\\Classes\\ms-settings\\shell\\open\\command*","*\\Classes\\mscfile\\shell\\open\\command*","*\\Classes\\exefile\\shell\\open\\command*","*\\Classes\\Folder\\shell\\open\\command*")
+    | table _time host User Image TargetObject Details
+  sentinel_kql: |
+    DeviceRegistryEvents
+    | where RegistryKey has_any (@"Classes\ms-settings\shell\open\command", @"Classes\mscfile\shell\open\command", @"Classes\exefile\shell\open\command")
+    | where ActionType != "RegistryValueDeleted"
+    | project Timestamp, DeviceName, InitiatingProcessFileName, RegistryKey, RegistryValueData

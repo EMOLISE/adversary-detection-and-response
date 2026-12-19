@@ -1,0 +1,140 @@
+title: AWS Identity Privilege Expansion via Policy Attachment, Inline Policy, or Trust Modification
+id: 91c6d73d-f4bb-51df-a4e9-2ceca75ee89b
+status: experimental
+description: >
+  Detects IAM operations that expand the privilege of a principal - attaching a managed
+  policy, writing an inline policy, or modifying a role trust relationship. These calls are
+  the mechanism by which nearly all AWS privilege escalation paths are realised, and in a
+  mature account they originate from infrastructure-as-code pipelines rather than from
+  interactive sessions.
+references:
+  - https://attack.mitre.org/techniques/T1098/003/
+author: EMO
+date: 2026-07-04
+modified: 2026-08-30
+tags:
+  - attack.privilege-escalation
+  - attack.persistence
+  - attack.t1098.003
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventSource: 'iam.amazonaws.com'
+    eventName:
+      - 'AttachUserPolicy'
+      - 'AttachRolePolicy'
+      - 'AttachGroupPolicy'
+      - 'PutUserPolicy'
+      - 'PutRolePolicy'
+      - 'PutGroupPolicy'
+      - 'UpdateAssumeRolePolicy'
+      - 'CreatePolicyVersion'
+      - 'SetDefaultPolicyVersion'
+      - 'CreateAccessKey'
+      - 'AddUserToGroup'
+  condition: selection
+falsepositives:
+  - Infrastructure-as-code pipelines applying planned changes
+  - Break-glass administrative work during incidents
+  - Account vending and landing zone automation
+level: high
+fields:
+  - userIdentity.arn
+  - eventName
+  - requestParameters
+  - sourceIPAddress
+  - userAgent
+metadata:
+  ref: DE-ATK-0030
+  durability: behavioural
+  adversary_profile: [A, B]
+  platforms: [AWS]
+  environment_assumptions:
+    - "An organisation CloudTrail delivers management events from all accounts"
+    - "Infrastructure-as-code pipeline role ARNs are known and maintained as data"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0004, name: Privilege Escalation}
+      - {id: TA0003, name: Persistence}
+    techniques:
+      - {id: T1098.003, name: "Account Manipulation: Additional Cloud Roles"}
+  telemetry:
+    - source: "AWS CloudTrail"
+      identifier: "Management events, iam.amazonaws.com"
+      default_state: "enabled"
+      enabling_config: "Organisation trail with log file validation; see docs/04 §5.1"
+      fields_used: [eventName, userIdentity, requestParameters, sourceIPAddress, userAgent, errorCode]
+      volume_class: very-high
+      retention_required_days: 365
+  false_positives:
+    - source: "Infrastructure-as-code pipelines"
+      frequency: "hourly"
+      discriminator: "The calling identity is a pipeline role, the user agent identifies the provisioning tool, and the source is the pipeline network"
+      handling: "Exclude by the combination of role ARN, user agent, and source network - never by role ARN alone"
+    - source: "Break-glass incident work"
+      frequency: "rare"
+      discriminator: "Break-glass role assumed with an incident reference"
+      handling: "Always alert on break-glass usage; enrich rather than suppress"
+  tuning:
+    permitted:
+      - "Exclusion by the triple of pipeline role ARN, user agent, and source network"
+    forbidden:
+      - "Do not exclude a pipeline role by ARN alone - a stolen pipeline credential used from elsewhere must still alert"
+      - "Do not exclude AdministratorAccess attachments under any circumstances"
+      - "Do not exclude break-glass principals"
+  severity_model:
+    base_impact: high
+    confidence: medium
+    modifiers:
+      - "+2 if the policy grants wildcard actions or is AdministratorAccess"
+      - "+2 if the trust policy is modified to trust an external account"
+      - "+1 if the calling identity is a user rather than an assumed role"
+      - "+1 if the source IP is outside known corporate and pipeline networks"
+      - "-1 if the call matches an attested pipeline triple"
+  triage:
+    - step: 1
+      question: "What privilege was granted, and to whom?"
+      data: "requestParameters policy document or policy ARN"
+      if_yes: "Wildcard, AdministratorAccess, or external trust - escalate to PB-0007 at P1"
+      if_no: "Continue"
+    - step: 2
+      question: "Did the call originate from an attested pipeline identity, user agent, and network together?"
+      data: "userIdentity.arn, userAgent, sourceIPAddress, pipeline inventory"
+      if_yes: "Verify against the pipeline run record and close"
+      if_no: "Escalate; treat the calling identity as potentially compromised"
+    - step: 3
+      question: "What else has this identity done in the preceding 24 hours?"
+      data: "CloudTrail filtered on the principal"
+      if_yes: "Reconnaissance, persistence, or data access present - continue PB-0007 in full"
+      if_no: "Revert the change, rotate the identity's credentials, monitor"
+  response:
+    playbook: playbooks/PB-0007-cloud-and-container-compromise.md
+    soar_entrypoint: soar.playbooks.privilege_escalation.handle_iam_privilege_expansion
+    automation_class: contain-with-approval
+  validation:
+    status: validated
+    atomic_tests: ["CUSTOM-PE-004"]
+    independent_implementations: 2
+    notes: >
+      Validated in a lab account by attaching a managed policy via the CLI and by writing
+      an inline policy through the SDK, confirming both produce the expected events.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 180
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=cloudtrail eventSource="iam.amazonaws.com"
+      eventName IN ("AttachUserPolicy","AttachRolePolicy","PutUserPolicy","PutRolePolicy","UpdateAssumeRolePolicy","CreatePolicyVersion","SetDefaultPolicyVersion","CreateAccessKey","AddUserToGroup")
+    | lookup iac_pipeline_identities arn AS userIdentity.arn user_agent AS userAgent OUTPUT attested
+    | where isnull(attested)
+    | table _time userIdentity.arn eventName requestParameters sourceIPAddress userAgent
+  sentinel_kql: |
+    AWSCloudTrail
+    | where EventSource == "iam.amazonaws.com"
+    | where EventName in ("AttachUserPolicy","AttachRolePolicy","PutUserPolicy","PutRolePolicy","UpdateAssumeRolePolicy","CreatePolicyVersion","SetDefaultPolicyVersion","CreateAccessKey")
+    | project TimeGenerated, UserIdentityArn, EventName, RequestParameters, SourceIpAddress, UserAgent

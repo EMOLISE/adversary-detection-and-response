@@ -1,0 +1,123 @@
+title: Anomalous Contribution Pattern to a Training Dataset Version
+id: 98271873-5333-50b8-a021-78114c7cb002
+status: experimental
+description: >
+  Detects a training dataset version whose composition changed anomalously relative to prior
+  versions - a large record delta from a single contributor, a shifted label distribution, or
+  records from a source not previously represented. Data poisoning requires influencing the
+  training corpus, and dataset versioning makes that influence measurable before the model is
+  trained rather than after it misbehaves.
+references:
+  - https://atlas.mitre.org/techniques/AML.T0020
+  - https://atlas.mitre.org/techniques/AML.T0059
+author: EMO
+date: 2026-08-10
+modified: 2026-08-30
+tags:
+  - atlas.resource-development
+  - atlas.persistence
+  - atlas.aml.t0020
+  - atlas.aml.t0059
+logsource:
+  product: ai_platform
+  service: training_pipeline
+detection:
+  selection:
+    event_type: 'dataset.version_created'
+  condition: selection
+falsepositives:
+  - Legitimate large data acquisitions
+  - Deliberate rebalancing of an imbalanced dataset
+  - Onboarding of a new data source
+level: high
+fields:
+  - dataset
+  - version
+  - record_count_delta
+  - contributor
+  - label_distribution_shift
+  - new_source_uris
+metadata:
+  ref: DE-ATL-0030
+  durability: behavioural
+  adversary_profile: [D4, C]
+  platforms: [MLOps]
+  environment_assumptions:
+    - "Datasets are versioned with per-version composition statistics"
+    - "Contributors are attributable at the record or batch level"
+  mitre:
+    framework: atlas
+    version: "current"
+    tactics:
+      - {id: AML.TA0003, name: Resource Development}
+      - {id: AML.TA0006, name: Persistence}
+    techniques:
+      - {id: AML.T0020, name: "Poison Training Data"}
+      - {id: AML.T0059, name: "Erode Dataset Integrity"}
+  telemetry:
+    - source: "Training pipeline"
+      identifier: "DS-42 dataset version events with composition statistics"
+      default_state: "partial"
+      enabling_config: "docs/04 §8.3; requires the pipeline to compute and record label distribution and contributor breakdown per version"
+      fields_used: [dataset, version, record_count_delta, contributor, label_distribution_hash, source_uris, previous_version]
+      volume_class: low
+      retention_required_days: 730
+  false_positives:
+    - source: "Legitimate large acquisitions and rebalancing"
+      frequency: "monthly"
+      discriminator: "A documented data acquisition or rebalancing plan exists and the contributor is the data engineering team"
+      handling: "Enrich with the data acquisition register at triage rather than suppressing"
+  tuning:
+    permitted:
+      - "Threshold adjustment per dataset based on its normal growth rate"
+    forbidden:
+      - "Do not exclude automated ingestion pipelines - a compromised ingestion pipeline is the most efficient poisoning path"
+      - "Do not exclude datasets used for models judged low risk without checking what depends on them downstream"
+  severity_model:
+    base_impact: high
+    confidence: low
+    modifiers:
+      - "+2 if the dataset feeds a business-critical model"
+      - "+2 if the label distribution shift is concentrated in a single class"
+      - "+2 if records originate from a source with untrusted provenance"
+      - "+1 if the contributor has not contributed to this dataset before"
+  triage:
+    - step: 1
+      question: "Does a documented acquisition or rebalancing plan cover this change?"
+      data: "Data acquisition register"
+      if_yes: "Verify the record counts and sources match the plan, then close"
+      if_no: "Continue at high priority"
+    - step: 2
+      question: "Where did the new records come from, and what is their provenance?"
+      data: "source_uris, provenance classification"
+      if_yes: "Untrusted or user-supplied provenance - quarantine the version and escalate to PB-0013"
+      if_no: "Continue"
+    - step: 3
+      question: "Has a model been trained on this version, and is it deployed?"
+      data: "Training run records, model lineage, deployment state"
+      if_yes: "Escalate to P1; roll back the deployed model to a version trained on a verified dataset"
+      if_no: "Block the version from training until reviewed"
+  response:
+    playbook: playbooks/PB-0013-ai-supply-chain-compromise.md
+    soar_entrypoint: soar.playbooks.ai_resource_development.handle_dataset_anomaly
+    automation_class: contain-with-approval
+  validation:
+    status: validated
+    atomic_tests: ["ATLAS-RD-002"]
+    independent_implementations: 2
+    notes: >
+      Validated in the lab pipeline by creating a dataset version with a concentrated label
+      shift and by creating one with a large single-contributor delta, confirming both
+      composition measures fire.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 90
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=mlops sourcetype=training:dataset event_type="dataset.version_created"
+    | lookup dataset_growth_baseline dataset OUTPUT mean_delta stdev_delta
+    | eval delta_z=(record_count_delta-mean_delta)/coalesce(stdev_delta,1)
+    | where delta_z > 3 OR label_distribution_shift > 0.15 OR mvcount(new_source_uris) > 0
+    | lookup model_lineage dataset OUTPUT dependent_models criticality
+    | table _time dataset version contributor record_count_delta delta_z label_distribution_shift new_source_uris dependent_models criticality

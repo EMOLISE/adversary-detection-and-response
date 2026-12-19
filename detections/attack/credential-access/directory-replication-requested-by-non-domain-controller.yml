@@ -1,0 +1,125 @@
+title: Directory Replication Rights Exercised by a Principal That Is Not a Domain Controller
+id: 34421e78-3112-5927-a016-9346e06270ba
+status: experimental
+description: >
+  Detects use of the directory replication extended rights (DS-Replication-Get-Changes and
+  DS-Replication-Get-Changes-All) by an account that is not a domain controller computer
+  account. Replication is how domain controllers synchronise; a user or workstation
+  exercising it is extracting credential material from the directory wholesale.
+references:
+  - https://attack.mitre.org/techniques/T1003/006/
+author: EMO
+date: 2026-07-13
+modified: 2026-08-30
+tags:
+  - attack.credential-access
+  - attack.t1003.006
+logsource:
+  product: windows
+  service: security
+detection:
+  selection:
+    EventID: 4662
+    Properties|contains:
+      - '1131f6aa-9c07-11d1-f79f-00c04fc2dcd2'   # DS-Replication-Get-Changes
+      - '1131f6ad-9c07-11d1-f79f-00c04fc2dcd2'   # DS-Replication-Get-Changes-All
+      - '89e95b76-444d-4c62-991a-0facbeda640c'   # DS-Replication-Get-Changes-In-Filtered-Set
+  filter_dc:
+    SubjectUserName|endswith: '$'
+  condition: selection and not filter_dc
+falsepositives:
+  - Directory synchronisation services (Entra Connect) using a dedicated account
+  - Backup products performing directory backups
+  - Migration tooling during a domain consolidation
+level: critical
+fields:
+  - SubjectUserName
+  - SubjectDomainName
+  - ObjectName
+  - Properties
+  - ComputerName
+metadata:
+  ref: DE-ATK-0043
+  durability: behavioural
+  adversary_profile: [A, B]
+  platforms: [Active Directory]
+  environment_assumptions:
+    - "Directory Service Access auditing is enabled on domain controllers"
+    - "The set of accounts legitimately holding replication rights is known and small"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0006, name: Credential Access}
+    techniques:
+      - {id: T1003.006, name: "OS Credential Dumping: DCSync"}
+  telemetry:
+    - source: "Windows Security log (domain controllers)"
+      identifier: "EventID 4662 with Properties containing replication GUIDs"
+      default_state: "disabled"
+      enabling_config: "Advanced Audit Policy > DS Access > Audit Directory Service Access = Success, applied to domain controllers; a SACL granting Everyone for the relevant extended rights on the domain object is also required"
+      fields_used: [SubjectUserName, SubjectDomainName, ObjectName, Properties, AccessMask]
+      volume_class: medium
+      retention_required_days: 730
+  false_positives:
+    - source: "Entra Connect / directory synchronisation"
+      frequency: "continuous"
+      discriminator: "The account is the dedicated synchronisation account and the source host is the synchronisation server"
+      handling: "Exclude by the account and source-host pair; if the account is used from any other host, that is a genuine incident"
+  tuning:
+    permitted:
+      - "Exclusion by synchronisation account paired with its expected source host"
+    forbidden:
+      - "Do not exclude the synchronisation account alone - its credentials are a prime target precisely because it holds these rights"
+      - "Do not exclude computer accounts other than actual domain controllers; a compromised workstation account is a documented DCSync path"
+  severity_model:
+    base_impact: critical
+    confidence: high
+    modifiers:
+      - "+1 if the requesting account is a standard user"
+      - "+1 if the source host is a workstation"
+      - "+1 if the krbtgt account object is among the targets"
+  triage:
+    - step: 1
+      question: "Which account made the request, and from which host?"
+      data: "SubjectUserName and correlated network logon on the domain controller"
+      if_yes: "Attested synchronisation account from its expected host - close"
+      if_no: "Declare a P1 incident; assume full domain credential compromise"
+    - step: 2
+      question: "Were the krbtgt or privileged account objects targeted?"
+      data: "ObjectName across the 4662 events in the window"
+      if_yes: "Initiate the krbtgt double-reset procedure in PB-0009 and plan for domain-wide credential reset"
+      if_no: "Continue, but treat all replicated principals as compromised"
+    - step: 3
+      question: "How did the account obtain replication rights?"
+      data: "Directory ACL change history on the domain object, group membership changes"
+      if_yes: "The rights grant is the earlier compromise; investigate the granting event and account"
+      if_no: "The account already held rights; investigate how it was compromised"
+  response:
+    playbook: playbooks/PB-0009-active-directory-compromise.md
+    soar_entrypoint: soar.playbooks.credential_access.handle_dcsync
+    automation_class: contain-auto
+  validation:
+    status: validated
+    atomic_tests: ["T1003.006-1"]
+    independent_implementations: 2
+    notes: >
+      Validated in the lab domain with two independent replication client implementations
+      against a test account granted the extended rights, confirming detection is
+      independent of the client tooling.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 180
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=wineventlog EventCode=4662
+      Properties IN ("*1131f6aa-9c07-11d1-f79f-00c04fc2dcd2*","*1131f6ad-9c07-11d1-f79f-00c04fc2dcd2*","*89e95b76-444d-4c62-991a-0facbeda640c*")
+      NOT SubjectUserName="*$"
+    | table _time host SubjectDomainName SubjectUserName ObjectName Properties
+  sentinel_kql: |
+    SecurityEvent
+    | where EventID == 4662
+    | where Properties has_any ("1131f6aa-9c07-11d1-f79f-00c04fc2dcd2","1131f6ad-9c07-11d1-f79f-00c04fc2dcd2")
+    | where SubjectUserName !endswith "$"
+    | project TimeGenerated, Computer, SubjectDomainName, SubjectUserName, ObjectName, Properties

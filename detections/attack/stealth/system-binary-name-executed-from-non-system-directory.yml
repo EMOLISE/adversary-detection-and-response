@@ -1,0 +1,144 @@
+title: System Binary Name Executed From a Directory Outside System32 or SysWOW64
+id: fe7d56aa-3cc1-5455-bc6d-591e5d9e959f
+status: experimental
+description: >
+  Detects execution of a process whose file name matches a well-known Windows system binary
+  but whose path is outside the system directories, or whose OriginalFileName disagrees with
+  its on-disk name. Masquerading as a system binary is a low-cost, high-value evasion, and
+  the name-versus-path or name-versus-metadata disagreement is a reliable discriminator.
+references:
+  - https://attack.mitre.org/techniques/T1036/005/
+  - https://attack.mitre.org/techniques/T1036/003/
+author: EMO
+date: 2026-07-06
+modified: 2026-08-30
+tags:
+  - attack.stealth
+  - attack.t1036.005
+  - attack.t1036.003
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  selection_names:
+    Image|endswith:
+      - '\svchost.exe'
+      - '\lsass.exe'
+      - '\services.exe'
+      - '\csrss.exe'
+      - '\winlogon.exe'
+      - '\smss.exe'
+      - '\wininit.exe'
+      - '\explorer.exe'
+      - '\taskhostw.exe'
+      - '\spoolsv.exe'
+      - '\rundll32.exe'
+      - '\dllhost.exe'
+  filter_system_paths:
+    Image|startswith:
+      - 'C:\Windows\System32\'
+      - 'C:\Windows\SysWOW64\'
+      - 'C:\Windows\WinSxS\'
+      - 'C:\Windows\explorer.exe'
+  condition: selection_names and not filter_system_paths
+falsepositives:
+  - Portable or embedded copies of Windows binaries shipped by third-party products
+  - Forensic and recovery toolsets
+  - Application virtualisation layers presenting a redirected path
+level: high
+fields:
+  - Image
+  - OriginalFileName
+  - CommandLine
+  - ParentImage
+  - Hashes
+metadata:
+  ref: DE-ATK-0033
+  durability: technique
+  adversary_profile: [A, B]
+  platforms: [Windows]
+  environment_assumptions:
+    - "Full image path is available in process creation telemetry"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0005, name: Stealth}
+    techniques:
+      - {id: T1036.005, name: "Masquerading: Match Legitimate Resource Name or Location"}
+      - {id: T1036.003, name: "Masquerading: Rename Legitimate Utilities"}
+  telemetry:
+    - source: "Sysmon"
+      identifier: "Event ID 1 with Image and OriginalFileName"
+      default_state: "not-installed"
+      enabling_config: "docs/04 §3.2"
+      fields_used: [Image, OriginalFileName, CommandLine, ParentImage, Hashes, Signature]
+      volume_class: high
+      retention_required_days: 90
+  false_positives:
+    - source: "Third-party products shipping Windows binaries"
+      frequency: "occasional"
+      discriminator: "The binary is Microsoft-signed and the containing directory belongs to an inventoried product"
+      handling: "Exclude by full directory path plus binary hash, reviewed annually"
+    - source: "Application virtualisation redirected paths"
+      frequency: "continuous where deployed"
+      discriminator: "Path is under the virtualisation layer's redirection root"
+      handling: "Exclude the redirection root explicitly"
+  tuning:
+    permitted:
+      - "Exclusion by full directory path plus binary hash for inventoried products"
+      - "Exclusion of a documented application virtualisation redirection root"
+    forbidden:
+      - "Do not exclude by file name - the file name is the thing being faked"
+      - "Do not exclude user profile directories"
+  severity_model:
+    base_impact: high
+    confidence: high
+    modifiers:
+      - "+2 if OriginalFileName disagrees with the on-disk file name"
+      - "+1 if the binary is unsigned"
+      - "+1 if the path is user-writable"
+      - "+1 if the process makes outbound connections"
+  triage:
+    - step: 1
+      question: "Does OriginalFileName match the on-disk name, and is the binary Microsoft-signed?"
+      data: "OriginalFileName, Signature, Hashes"
+      if_yes: "A legitimate copy in an unusual location - verify the containing product and close"
+      if_no: "Escalate to PB-0004 at P1; a renamed or forged system binary is running"
+    - step: 2
+      question: "What is the parent process and how did the file arrive?"
+      data: "Process ancestry, file creation event for the image path"
+      if_yes: "Delivered by a browser, mail client, or archive utility - isolate the host"
+      if_no: "Continue"
+    - step: 3
+      question: "Does the hash match the known-good hash for that system binary?"
+      data: "Hash comparison against a Microsoft file hash reference"
+      if_yes: "A relocated legitimate binary; still investigate why it was relocated"
+      if_no: "Confirmed masquerade - full PB-0004 with memory capture"
+  response:
+    playbook: playbooks/PB-0004-endpoint-malware-execution.md
+    soar_entrypoint: soar.playbooks.stealth.handle_masquerading_binary
+    automation_class: contain-auto
+  validation:
+    status: validated
+    atomic_tests: ["T1036.005-1", "T1036.003-1"]
+    independent_implementations: 2
+    notes: >
+      Validated by copying a legitimate system binary to a user profile path and executing
+      it, and by renaming a separate benign utility to a system binary name, confirming
+      both the path and metadata discriminators.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 180
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=sysmon EventCode=1
+      Image IN ("*\\svchost.exe","*\\lsass.exe","*\\services.exe","*\\csrss.exe","*\\winlogon.exe","*\\smss.exe","*\\wininit.exe","*\\spoolsv.exe","*\\dllhost.exe","*\\taskhostw.exe")
+      NOT Image IN ("C:\\Windows\\System32\\*","C:\\Windows\\SysWOW64\\*","C:\\Windows\\WinSxS\\*")
+    | eval name_mismatch=if(lower(OriginalFileName)!=lower(mvindex(split(Image,"\\"),-1)),"yes","no")
+    | table _time host User Image OriginalFileName name_mismatch ParentImage CommandLine Hashes
+  elastic: |
+    process where event.type == "start" and
+      process.name in ("svchost.exe","lsass.exe","services.exe","csrss.exe","winlogon.exe","smss.exe","wininit.exe","spoolsv.exe","dllhost.exe") and
+      not process.executable : ("C:\\Windows\\System32\\*","C:\\Windows\\SysWOW64\\*","C:\\Windows\\WinSxS\\*")

@@ -1,0 +1,138 @@
+title: Authentication Method or Device Registered Immediately After an Anomalous Sign-In
+id: ab47f70d-5677-5c4d-ba96-e76e9e469c80
+status: experimental
+description: >
+  Detects registration of a new authentication method or device for a principal within a
+  short window of a sign-in that was anomalous for that principal. Establishing an
+  independent authentication factor is the standard first action after account takeover
+  because it survives password reset, making the registration event a higher-fidelity
+  signal than the sign-in that preceded it.
+references:
+  - https://attack.mitre.org/techniques/T1098/005/
+  - https://attack.mitre.org/techniques/T1556/006/
+author: EMO
+date: 2026-06-23
+modified: 2026-08-30
+tags:
+  - attack.initial-access
+  - attack.persistence
+  - attack.t1098.005
+  - attack.t1556.006
+logsource:
+  product: azure
+  service: auditlogs
+detection:
+  selection:
+    OperationName:
+      - 'User registered security info'
+      - 'Add registered device'
+      - 'Register device'
+      - 'Admin registered security info'
+      - 'User registered all required security info'
+  condition: selection
+falsepositives:
+  - Genuine device replacement and onboarding
+  - Help desk assisted MFA re-registration
+  - Bulk enrolment campaigns
+level: high
+fields:
+  - InitiatedBy
+  - TargetResources
+  - OperationName
+  - IPAddress
+metadata:
+  ref: DE-ATK-0009
+  durability: behavioural
+  adversary_profile: [A, B]
+  platforms: [Entra ID, Okta]
+  environment_assumptions:
+    - "Sign-in and audit logs are correlatable on principal and time"
+    - "A per-principal source and device baseline is maintained"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0001, name: Initial Access}
+      - {id: TA0003, name: Persistence}
+    techniques:
+      - {id: T1098.005, name: "Account Manipulation: Device Registration"}
+      - {id: T1556.006, name: "Modify Authentication Process: Multi-Factor Authentication"}
+  telemetry:
+    - source: "Entra ID audit log"
+      identifier: "Security info and device registration operations"
+      default_state: "enabled"
+      enabling_config: "Export AuditLogs; correlate with SigninLogs on UserPrincipalName"
+      fields_used: [OperationName, InitiatedBy, TargetResources, Result]
+      volume_class: medium
+      retention_required_days: 365
+  false_positives:
+    - source: "Device refresh cycles and new-starter onboarding"
+      frequency: "daily"
+      discriminator: "Registration occurs from a corporate network source, during business hours, and correlates with an HR or asset-management record"
+      handling: "Require the preceding sign-in to be anomalous; do not alert on registration alone"
+    - source: "Help desk assisted re-registration"
+      frequency: "daily"
+      discriminator: "InitiatedBy is a help desk principal, and a matching ticket exists"
+      handling: "Enrich with the ticketing system at triage rather than excluding"
+  tuning:
+    permitted:
+      - "Suppress where a matching help desk ticket exists and the registration source is a corporate network"
+    forbidden:
+      - "Do not exclude help desk principals wholesale - help desk social engineering is a documented and current initial access technique"
+      - "Do not exclude registrations that succeeded MFA; the adversary has already satisfied MFA at that point"
+  severity_model:
+    base_impact: high
+    confidence: medium
+    modifiers:
+      - "+1 if the preceding sign-in was from a source outside the principal's 30-day baseline"
+      - "+1 if the principal is privileged"
+      - "+1 if a mailbox forwarding rule is created within 24 hours"
+      - "-1 if a matching help desk ticket exists and the source is a corporate network"
+  triage:
+    - step: 1
+      question: "Was the sign-in preceding the registration from a source or device outside the principal's baseline?"
+      data: "SigninLogs for the principal, 30-day baseline"
+      if_yes: "Continue at high priority"
+      if_no: "Verify against onboarding and asset records; close as FP-Onboarding if matched"
+    - step: 2
+      question: "Does a help desk ticket or onboarding record exist for this registration?"
+      data: "Ticketing system query on principal and date"
+      if_yes: "Confirm the ticket was raised by the user through a verified channel, then close"
+      if_no: "Escalate to PB-0003; remove the registered method and revoke sessions"
+    - step: 3
+      question: "Have other persistence actions been taken - forwarding rules, OAuth consent, role assignment?"
+      data: "M365 unified audit log and Entra audit log for the principal, 7-day window"
+      if_yes: "Treat as confirmed takeover; escalate to P1 and continue PB-0003 in full"
+      if_no: "Complete containment and monitor for 14 days"
+  response:
+    playbook: playbooks/PB-0003-credential-compromise.md
+    soar_entrypoint: soar.playbooks.initial_access.handle_auth_method_registration
+    automation_class: contain-with-approval
+  validation:
+    status: validated
+    atomic_tests: ["CUSTOM-IA-004"]
+    independent_implementations: 2
+    notes: >
+      Validated in a lab tenant by registering an authenticator app and a FIDO key for a
+      test principal following a sign-in from an unfamiliar source, confirming both
+      registration types produce the alert.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 180
+    last_reviewed: 2026-08-30
+conversions:
+  sentinel_kql: |
+    let anomalous = SigninLogs
+      | where TimeGenerated > ago(1d) and ResultType == 0
+      | join kind=leftanti (
+          SigninLogs
+          | where TimeGenerated between (ago(31d) .. ago(1d)) and ResultType == 0
+          | distinct UserPrincipalName, IPAddress
+        ) on UserPrincipalName, IPAddress
+      | project UserPrincipalName, SigninTime = TimeGenerated, IPAddress;
+    AuditLogs
+    | where OperationName has_any ("registered security info","Add registered device","Register device")
+    | extend UserPrincipalName = tostring(parse_json(tostring(InitiatedBy)).user.userPrincipalName)
+    | join kind=inner anomalous on UserPrincipalName
+    | where TimeGenerated between (SigninTime .. SigninTime + 2h)
+    | project TimeGenerated, UserPrincipalName, OperationName, IPAddress, SigninTime

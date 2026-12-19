@@ -1,0 +1,142 @@
+title: Autorun Registry Value Created Referencing a User-Writable or Interpreter Path
+id: ddd4b7a7-4a35-563e-ba52-9bb6e5a9744c
+status: experimental
+description: >
+  Detects creation or modification of an autorun registry value whose data references a
+  user-writable directory, a script interpreter, or an encoded command. The Run key family
+  remains the most common persistence mechanism in commodity intrusions because it requires
+  no privilege; the discriminator is the target of the value, not the key itself.
+references:
+  - https://attack.mitre.org/techniques/T1547/001/
+author: EMO
+date: 2026-06-29
+modified: 2026-08-30
+tags:
+  - attack.persistence
+  - attack.privilege-escalation
+  - attack.t1547.001
+logsource:
+  product: windows
+  category: registry_set
+detection:
+  selection_key:
+    TargetObject|contains:
+      - '\Software\Microsoft\Windows\CurrentVersion\Run'
+      - '\Software\Microsoft\Windows\CurrentVersion\RunOnce'
+      - '\Software\Microsoft\Windows\CurrentVersion\RunServices'
+      - '\Software\Microsoft\Windows NT\CurrentVersion\Winlogon\Shell'
+      - '\Software\Microsoft\Windows NT\CurrentVersion\Winlogon\Userinit'
+  selection_value:
+    Details|contains:
+      - '\Users\'
+      - '\AppData\'
+      - '\ProgramData\'
+      - '\Windows\Temp\'
+      - '\PerfLogs\'
+      - 'powershell'
+      - 'pwsh'
+      - 'mshta'
+      - 'rundll32'
+      - 'regsvr32'
+      - 'wscript'
+      - 'cscript'
+      - 'cmd.exe /c'
+      - '-enc'
+  condition: selection_key and selection_value
+falsepositives:
+  - Per-user applications installing update helpers in AppData
+  - Communication and collaboration clients that self-install per user
+  - Software deployment writing autorun entries
+level: high
+fields:
+  - TargetObject
+  - Details
+  - Image
+  - User
+metadata:
+  ref: DE-ATK-0020
+  durability: technique
+  adversary_profile: [A, B]
+  platforms: [Windows]
+  environment_assumptions:
+    - "Sysmon registry event auditing includes the autorun key paths per docs/04 §3.2"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0003, name: Persistence}
+      - {id: TA0004, name: Privilege Escalation}
+    techniques:
+      - {id: T1547.001, name: "Boot or Logon Autostart Execution: Registry Run Keys / Startup Folder"}
+  telemetry:
+    - source: "Sysmon"
+      identifier: "Event ID 13 (RegistryEvent - value set)"
+      default_state: "not-installed"
+      enabling_config: "docs/04 §3.2 RegistryEvent rule group"
+      fields_used: [TargetObject, Details, Image, User, EventType]
+      volume_class: high
+      retention_required_days: 180
+  false_positives:
+    - source: "Per-user application updaters"
+      frequency: "daily"
+      discriminator: "Writing process is a signed installer for the same product referenced in the value data"
+      handling: "Exclude by the pairing of writing-process signer and referenced-binary signer"
+  tuning:
+    permitted:
+      - "Exclusion by paired writing-process and referenced-binary signer"
+      - "Exclusion of specific documented value names for attested products"
+    forbidden:
+      - "Do not exclude the entire HKCU Run key - it is the primary target of this technique"
+      - "Do not exclude by value name alone; value names are attacker-chosen and frequently imitate legitimate products"
+      - "Do not exclude AppData paths"
+  severity_model:
+    base_impact: high
+    confidence: medium
+    modifiers:
+      - "+2 if the value data contains an encoded command"
+      - "+1 if the writing process is not a signed installer"
+      - "+1 if the referenced file was created within the last hour"
+      - "+1 if the key is under HKLM rather than HKCU"
+  triage:
+    - step: 1
+      question: "What process wrote the value, and is it a signed installer for the referenced product?"
+      data: "Image field of the registry event, signature of both the writer and the referenced binary"
+      if_yes: "Verify the product is in the software inventory, then close as FP-Installer"
+      if_no: "Continue at high priority"
+    - step: 2
+      question: "Does the referenced file exist, and is it signed?"
+      data: "File system query for the referenced path, signature data"
+      if_yes: "Unsigned or missing - collect the file and escalate to PB-0004"
+      if_no: "Continue"
+    - step: 3
+      question: "Has the same value data been written on other hosts?"
+      data: "Registry event aggregation on the Details field"
+      if_yes: "Treat as a campaign; enumerate affected hosts and escalate to P1"
+      if_no: "Remove the value, collect the artefact, complete PB-0004"
+  response:
+    playbook: playbooks/PB-0004-endpoint-malware-execution.md
+    soar_entrypoint: soar.playbooks.persistence.handle_autorun_persistence
+    automation_class: contain-with-approval
+  validation:
+    status: validated
+    atomic_tests: ["T1547.001-1", "T1547.001-3"]
+    independent_implementations: 3
+    notes: >
+      Validated with reg.exe, with a PowerShell Set-ItemProperty write, and with a direct
+      Win32 registry API write from a compiled binary, confirming the rule keys on the
+      registry write rather than on the tool performing it.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 180
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=sysmon EventCode=13
+      TargetObject IN ("*\\CurrentVersion\\Run*","*\\Winlogon\\Shell*","*\\Winlogon\\Userinit*")
+    | search Details IN ("*\\Users\\*","*\\AppData\\*","*\\ProgramData\\*","*\\Windows\\Temp\\*","*powershell*","*mshta*","*rundll32*","*regsvr32*","*wscript*","*-enc*")
+    | table _time host User Image TargetObject Details
+  sentinel_kql: |
+    DeviceRegistryEvents
+    | where RegistryKey has_any (@"CurrentVersion\Run", @"Winlogon\Shell", @"Winlogon\Userinit")
+    | where RegistryValueData has_any (@"\Users\", @"\AppData\", @"\ProgramData\", "powershell", "mshta", "rundll32", "-enc")
+    | project Timestamp, DeviceName, InitiatingProcessFileName, RegistryKey, RegistryValueName, RegistryValueData

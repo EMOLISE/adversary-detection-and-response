@@ -1,0 +1,150 @@
+title: Server-Side Executable Content Written to a Web Root by the Web Server Process
+id: 8da30b63-c26a-5181-af8f-03e4d1c75e51
+status: experimental
+description: >
+  Detects creation or modification of files with server-side executable extensions inside a
+  web content directory, where the writing process is the web server itself. Application
+  code writing its own executable content is nearly always a web shell being deployed
+  through an upload or exploitation path.
+references:
+  - https://attack.mitre.org/techniques/T1505/003/
+author: EMO
+date: 2026-07-02
+modified: 2026-08-30
+tags:
+  - attack.persistence
+  - attack.t1505.003
+logsource:
+  category: file_event
+detection:
+  selection_ext:
+    TargetFilename|endswith:
+      - '.aspx'
+      - '.ashx'
+      - '.asmx'
+      - '.asp'
+      - '.php'
+      - '.jsp'
+      - '.jspx'
+      - '.war'
+      - '.cshtml'
+  selection_path:
+    TargetFilename|contains:
+      - '\inetpub\wwwroot\'
+      - '\wwwroot\'
+      - '/var/www/'
+      - '/usr/share/nginx/html/'
+      - '/opt/tomcat/webapps/'
+      - '\Tomcat\webapps\'
+  selection_writer:
+    Image|endswith:
+      - '\w3wp.exe'
+      - '\httpd.exe'
+      - '\nginx.exe'
+      - '\java.exe'
+      - '/httpd'
+      - '/nginx'
+      - '/php-fpm'
+      - '/apache2'
+  condition: selection_ext and selection_path and selection_writer
+falsepositives:
+  - Application deployment performed by the application server itself (some Java containers explode WAR files)
+  - CMS plugin installation performed through the web interface
+  - Application-generated cache or template files with executable extensions
+level: critical
+fields:
+  - TargetFilename
+  - Image
+  - User
+  - ComputerName
+metadata:
+  ref: DE-ATK-0026
+  durability: behavioural
+  adversary_profile: [A, B]
+  platforms: [Windows, Linux]
+  environment_assumptions:
+    - "File creation telemetry is available on web servers with the writing process attributed"
+    - "Web content directories are known and enumerated in the asset inventory"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0003, name: Persistence}
+    techniques:
+      - {id: T1505.003, name: "Server Software Component: Web Shell"}
+  telemetry:
+    - source: "Sysmon / EDR / auditd"
+      identifier: "File creation events with writing process"
+      default_state: "partial"
+      enabling_config: "Sysmon EID 11 scoped to web root paths; auditd watch rules on web content directories"
+      fields_used: [TargetFilename, Image, User, CreationUtcTime]
+      volume_class: medium
+      retention_required_days: 180
+  false_positives:
+    - source: "Java container WAR explosion"
+      frequency: "at deployment"
+      discriminator: "Occurs immediately after a deployment event and writes a complete directory tree rather than a single file"
+      handling: "Correlate with deployment pipeline events; suppress within a deployment window"
+    - source: "CMS plugin installation"
+      frequency: "occasional"
+      discriminator: "An authenticated administrative session in the CMS precedes the write"
+      handling: "Enrich with CMS application logs at triage rather than excluding"
+  tuning:
+    permitted:
+      - "Suppression during attested deployment windows correlated to pipeline events"
+    forbidden:
+      - "Do not exclude the web server process as a writer - that is the detection"
+      - "Do not exclude upload directories; upload directories are exactly where web shells are written"
+      - "Do not exclude by file name pattern"
+  severity_model:
+    base_impact: critical
+    confidence: high
+    modifiers:
+      - "+1 if the host is internet-facing"
+      - "+1 if the file is subsequently requested over HTTP"
+      - "-1 if the write occurs inside an attested deployment window"
+  triage:
+    - step: 1
+      question: "Is there an attested deployment covering this write?"
+      data: "CI/CD pipeline events for the host and time window"
+      if_yes: "Verify the deployed artefact matches the pipeline output hash, then close"
+      if_no: "Treat as a web shell; continue at P1"
+    - step: 2
+      question: "Preserve and review the file content. Does it accept and execute parameters?"
+      data: "File content collected before removal"
+      if_yes: "Confirmed web shell - isolate the host, escalate to PB-0005"
+      if_no: "Continue investigation; the file may be a dropper or a staging artefact"
+    - step: 3
+      question: "Has the file been requested over HTTP, and from which sources?"
+      data: "Web server access logs filtered on the file path"
+      if_yes: "Enumerate requesting sources and requested parameters to scope adversary activity"
+      if_no: "Remove the file and continue the playbook; the shell may not yet have been used"
+  response:
+    playbook: playbooks/PB-0005-web-application-compromise.md
+    soar_entrypoint: soar.playbooks.persistence.handle_webshell_written
+    automation_class: contain-auto
+  validation:
+    status: validated
+    atomic_tests: ["T1505.003-1", "T1505.003-3"]
+    independent_implementations: 3
+    notes: >
+      Validated by writing an ASPX shell through an IIS upload handler, a PHP shell through
+      a vulnerable upload endpoint, and a JSP shell written by a Java process, confirming
+      the rule is independent of the delivery mechanism.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 180
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=sysmon EventCode=11
+      TargetFilename IN ("*\\wwwroot\\*","*/var/www/*","*/usr/share/nginx/html/*","*webapps*")
+      TargetFilename IN ("*.aspx","*.ashx","*.asp","*.php","*.jsp","*.jspx","*.war","*.cshtml")
+      Image IN ("*\\w3wp.exe","*httpd*","*nginx*","*java.exe","*php-fpm*")
+    | table _time host User Image TargetFilename
+  sentinel_kql: |
+    DeviceFileEvents
+    | where FolderPath has_any (@"\wwwroot\", "/var/www/", "/usr/share/nginx/html/", "webapps")
+    | where FileName endswith_cs any (".aspx",".ashx",".asp",".php",".jsp",".jspx",".war",".cshtml")
+    | where InitiatingProcessFileName in~ ("w3wp.exe","httpd.exe","nginx.exe","java.exe","php-fpm")
+    | project Timestamp, DeviceName, InitiatingProcessFileName, FolderPath, FileName

@@ -1,0 +1,173 @@
+title: Internet-Facing Web Server Process Spawning a Command Interpreter
+id: 0bc2836d-cea3-5013-91b3-27bba3e7752e
+status: experimental
+description: >
+  Detects a web server worker process (w3wp.exe, httpd, nginx, java application server,
+  php-fpm) creating a command interpreter or reconnaissance utility as a child process.
+  Web application code has essentially no legitimate reason to spawn a shell, and this
+  parent-child relationship is one of the highest-fidelity indicators of successful
+  exploitation of a public-facing application or of web shell interaction.
+references:
+  - https://attack.mitre.org/techniques/T1190/
+  - https://attack.mitre.org/techniques/T1505/003/
+author: EMO
+date: 2026-06-20
+modified: 2026-08-30
+tags:
+  - attack.initial-access
+  - attack.persistence
+  - attack.t1190
+  - attack.t1505.003
+logsource:
+  category: process_creation
+detection:
+  parent_web:
+    ParentImage|endswith:
+      - '\w3wp.exe'
+      - '\httpd.exe'
+      - '\nginx.exe'
+      - '\php-cgi.exe'
+      - '\php-fpm'
+      - '\tomcat.exe'
+      - '\java.exe'
+      - '/httpd'
+      - '/nginx'
+      - '/php-fpm'
+      - '/apache2'
+  child_interpreter:
+    Image|endswith:
+      - '\cmd.exe'
+      - '\powershell.exe'
+      - '\pwsh.exe'
+      - '\wscript.exe'
+      - '\cscript.exe'
+      - '\bash'
+      - '\sh'
+      - '/bin/bash'
+      - '/bin/sh'
+      - '/bin/dash'
+      - '/usr/bin/python3'
+      - '/usr/bin/perl'
+  filter_java_legit:
+    ParentImage|endswith: '\java.exe'
+    CommandLine|contains:
+      - 'gradle'
+      - 'maven'
+      - 'jenkins'
+  condition: parent_web and child_interpreter and not filter_java_legit
+falsepositives:
+  - Application deployment or health-check scripts invoked by the application server
+  - CI/CD agents running under a Java parent on build hosts
+  - Legacy applications that shell out to command-line utilities by design
+level: high
+fields:
+  - ParentImage
+  - Image
+  - CommandLine
+  - User
+  - ComputerName
+metadata:
+  ref: DE-ATK-0005
+  durability: behavioural
+  adversary_profile: [A, B]
+  platforms: [Windows, Linux]
+  environment_assumptions:
+    - "Process creation telemetry with parent image path on web-serving hosts"
+    - "Build and CI hosts are separable from production web hosts by asset inventory"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0001, name: Initial Access}
+      - {id: TA0003, name: Persistence}
+    techniques:
+      - {id: T1190, name: "Exploit Public-Facing Application"}
+      - {id: T1505.003, name: "Server Software Component: Web Shell"}
+  telemetry:
+    - source: "Sysmon / EDR / auditd"
+      identifier: "Process creation with parent image path"
+      default_state: "partial"
+      enabling_config: "Sysmon EID 1 on Windows web servers; auditd execve rules per docs/04 §4.1 on Linux web servers"
+      fields_used: [Image, ParentImage, CommandLine, User, IntegrityLevel]
+      volume_class: high
+      retention_required_days: 90
+  false_positives:
+    - source: "Application health checks and deployment hooks"
+      frequency: "scheduled, predictable"
+      discriminator: "Fixed command line, runs on a schedule, originates from the application's own deployment tooling"
+      handling: "Exclude by exact command line on named hosts, reviewed every 90 days"
+    - source: "CI agents under a Java parent"
+      frequency: "continuous on build hosts"
+      discriminator: "Host is in the build infrastructure asset group"
+      handling: "Scope the rule to production web hosts by asset group, not by process name"
+  tuning:
+    permitted:
+      - "Exclusion of specific full command lines on named production hosts, time-limited to 90 days"
+      - "Scoping by asset group to exclude build infrastructure"
+    forbidden:
+      - "Do not exclude the entire w3wp.exe or java.exe parent - that removes the detection"
+      - "Do not exclude by the web application pool identity; that identity is exactly what a web shell runs as"
+      - "Do not add wildcard command-line exclusions; adversary command lines will be crafted to match them once known"
+  severity_model:
+    base_impact: high
+    confidence: high
+    modifiers:
+      - "+1 if the host is internet-facing"
+      - "+1 if the child process performs discovery (whoami, systeminfo, net user, id, uname)"
+      - "+1 if a file was written to the web root within 5 minutes"
+      - "-1 if the host is in the build infrastructure asset group"
+  triage:
+    - step: 1
+      question: "Is the host internet-facing and in production?"
+      data: "Asset inventory, external exposure data"
+      if_yes: "Treat as P1 and continue immediately"
+      if_no: "Continue at normal priority"
+    - step: 2
+      question: "What is the full command line, and is it a fixed string seen on a schedule?"
+      data: "Process creation event, 30-day history of the same command line on this host"
+      if_yes: "Likely a deployment hook - verify with the application owner, then exclude by exact string"
+      if_no: "Continue; treat as suspected exploitation"
+    - step: 3
+      question: "Were any files written under the web root by the web server process in the preceding hour?"
+      data: "File creation telemetry filtered to the web root path"
+      if_yes: "Web shell present - escalate to PB-0005, preserve the file, isolate the host"
+      if_no: "Continue"
+    - step: 4
+      question: "Did the host make outbound connections to a new destination after the child process started?"
+      data: "Network telemetry for the host, 30-day destination baseline"
+      if_yes: "Escalate to PB-0005 with containment decision"
+      if_no: "Collect artefacts and escalate to Tier 2 for application log review"
+  response:
+    playbook: playbooks/PB-0005-web-application-compromise.md
+    soar_entrypoint: soar.playbooks.initial_access.handle_web_server_shell
+    automation_class: contain-with-approval
+  validation:
+    status: validated
+    atomic_tests: ["T1505.003-1", "CUSTOM-IA-001"]
+    independent_implementations: 3
+    notes: >
+      Validated on IIS with an ASPX web shell, on Apache with a PHP web shell, and via a
+      deserialisation exploit against a lab Java application - three independent paths to
+      the same parent-child relationship, confirming the rule detects the relationship
+      rather than any specific shell implementation.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 180
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=* (sourcetype=sysmon EventCode=1) OR (sourcetype=linux:audit type=EXECVE)
+    | where match(ParentImage,"(?i)(w3wp\.exe|httpd|nginx|php-fpm|php-cgi|tomcat|apache2)$")
+      AND match(Image,"(?i)(cmd\.exe|powershell\.exe|pwsh\.exe|wscript\.exe|cscript\.exe|/(ba)?sh|/dash|python3|perl)$")
+    | search NOT (ParentImage="*java.exe" AND CommandLine IN ("*gradle*","*maven*","*jenkins*"))
+    | table _time host User ParentImage Image CommandLine
+  sentinel_kql: |
+    DeviceProcessEvents
+    | where InitiatingProcessFileName in~ ("w3wp.exe","httpd.exe","nginx.exe","php-cgi.exe","tomcat.exe","java.exe")
+    | where FileName in~ ("cmd.exe","powershell.exe","pwsh.exe","wscript.exe","cscript.exe","bash","sh")
+    | where not(InitiatingProcessFileName =~ "java.exe" and ProcessCommandLine has_any ("gradle","maven","jenkins"))
+    | project Timestamp, DeviceName, AccountName, InitiatingProcessFolderPath, FolderPath, ProcessCommandLine
+  elastic: |
+    process where event.type == "start" and
+      process.parent.name in ("w3wp.exe","httpd","nginx","php-fpm","php-cgi.exe","tomcat.exe","java.exe") and
+      process.name in ("cmd.exe","powershell.exe","pwsh.exe","wscript.exe","cscript.exe","bash","sh","dash","python3","perl")

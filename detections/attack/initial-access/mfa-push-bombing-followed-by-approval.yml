@@ -1,0 +1,134 @@
+title: Repeated MFA Push Denials Followed by an Approval for the Same Principal
+id: 49fb0931-6f1c-5e88-b985-44b7f5e05bf9
+status: experimental
+description: >
+  Detects the MFA fatigue pattern - a burst of push notifications that the user denies or
+  ignores, followed by an approval within the same window. The approval after sustained
+  denial is the signal; a user who is initiating their own sign-in approves the first
+  prompt. This rule targets the user-consent bypass rather than the credential theft that
+  precedes it.
+references:
+  - https://attack.mitre.org/techniques/T1621/
+author: EMO
+date: 2026-06-22
+modified: 2026-08-30
+tags:
+  - attack.initial-access
+  - attack.credential-access
+  - attack.t1621
+logsource:
+  product: azure
+  service: signinlogs
+detection:
+  denials:
+    ResultType:
+      - '500121'   # authentication failed during strong auth request
+      - '50074'    # strong auth required, not satisfied
+  approval:
+    ResultType: '0'
+    AuthenticationRequirement: 'multiFactorAuthentication'
+  condition: denials and approval
+  timeframe: 20m
+falsepositives:
+  - Users with an unreliable network connection retrying repeatedly
+  - Poorly configured clients generating duplicate authentication requests
+  - Users switching devices mid-authentication
+level: high
+fields:
+  - UserPrincipalName
+  - IPAddress
+  - AppDisplayName
+  - ResultType
+  - AuthenticationDetails
+metadata:
+  ref: DE-ATK-0008
+  durability: behavioural
+  adversary_profile: [A]
+  platforms: [Entra ID, Okta]
+  environment_assumptions:
+    - "MFA challenge outcomes are individually logged, not summarised into a single session result"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0001, name: Initial Access}
+      - {id: TA0006, name: Credential Access}
+    techniques:
+      - {id: T1621, name: "Multi-Factor Authentication Request Generation"}
+  telemetry:
+    - source: "Entra ID"
+      identifier: "SigninLogs with AuthenticationDetails"
+      default_state: "enabled"
+      enabling_config: "Ensure the SignInLogs diagnostic category is exported with the AuthenticationDetails property preserved"
+      fields_used: [UserPrincipalName, IPAddress, ResultType, AuthenticationDetails, AppDisplayName]
+      volume_class: high
+      retention_required_days: 365
+  false_positives:
+    - source: "Network instability producing repeated challenges"
+      frequency: "daily, low volume"
+      discriminator: "Denials are timeouts rather than explicit user denials, and the source address is consistent across all attempts"
+      handling: "Require at least one explicit user denial, and require the approval to come from the same source as the denials"
+  tuning:
+    permitted:
+      - "Raise the denial-count threshold in populations with known connectivity problems, documented per site"
+    forbidden:
+      - "Do not exclude any principal from this rule; privileged users are the primary target of this technique"
+      - "Do not require the source address to be external - the technique works from inside once a foothold exists"
+  severity_model:
+    base_impact: high
+    confidence: high
+    modifiers:
+      - "+1 if the principal is privileged"
+      - "+1 if the source is a hosting or anonymising provider"
+      - "+1 if an MFA method is registered within 60 minutes of the approval"
+  triage:
+    - step: 1
+      question: "Contact the user out of band: did they initiate these sign-in attempts?"
+      data: "Verified contact details from HR data, not from the potentially compromised mailbox"
+      if_yes: "Confirm the source address matches their location and close as FP-UserInitiated"
+      if_no: "Escalate to PB-0003 immediately and revoke all sessions for the principal"
+    - step: 2
+      question: "Were any authentication methods added or modified after the approval?"
+      data: "Entra audit log for the principal, 4 hours after approval"
+      if_yes: "Confirmed takeover with persistence; escalate to PB-0003 at P1 and remove the added method"
+      if_no: "Continue"
+    - step: 3
+      question: "What did the session access after approval?"
+      data: "M365 unified audit log and application access logs for the session ID"
+      if_yes: "Scope the compromise to accessed resources and continue PB-0003"
+      if_no: "Reset credentials, re-register MFA, monitor for 7 days"
+  response:
+    playbook: playbooks/PB-0003-credential-compromise.md
+    soar_entrypoint: soar.playbooks.initial_access.handle_mfa_fatigue
+    automation_class: contain-auto
+  validation:
+    status: validated
+    atomic_tests: ["CUSTOM-IA-002"]
+    independent_implementations: 2
+    notes: >
+      Validated in a lab tenant by generating repeated authentication requests against a
+      test principal from two different clients, denying several and then approving,
+      confirming the correlation fires on the deny-then-approve sequence and not on
+      repeated denials alone.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 180
+    last_reviewed: 2026-08-30
+  expressiveness:
+    sigma_complete: false
+    reason: "Requires ordered sequence detection within a sliding window"
+    authoritative_implementation: conversions.sentinel_kql
+conversions:
+  sentinel_kql: |
+    SigninLogs
+    | where TimeGenerated > ago(1d)
+    | extend AuthDetail = tostring(AuthenticationDetails)
+    | where ResultType in ("0","500121","50074")
+    | summarize Denials = countif(ResultType in ("500121","50074")),
+                Approvals = countif(ResultType == "0"),
+                FirstDenial = minif(TimeGenerated, ResultType != "0"),
+                Approval = maxif(TimeGenerated, ResultType == "0"),
+                Sources = make_set(IPAddress, 10)
+              by UserPrincipalName, bin(TimeGenerated, 20m)
+    | where Denials >= 4 and Approvals >= 1 and Approval > FirstDenial
+    | project TimeGenerated, UserPrincipalName, Denials, Approvals, FirstDenial, Approval, Sources

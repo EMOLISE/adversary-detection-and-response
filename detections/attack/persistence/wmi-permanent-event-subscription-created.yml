@@ -1,0 +1,118 @@
+title: WMI Permanent Event Subscription Created
+id: 0d6c230c-efe7-5308-bc0e-aad2656a704a
+status: experimental
+description: >
+  Detects registration of a WMI event filter, consumer, or filter-to-consumer binding. WMI
+  permanent event subscriptions execute code in response to system events, survive reboot,
+  reside outside the file system, and are invisible to autorun inspection - which is why
+  they are favoured for durable persistence. Outside management software they are
+  essentially absent from a normal estate.
+references:
+  - https://attack.mitre.org/techniques/T1546/003/
+author: EMO
+date: 2026-06-29
+modified: 2026-08-30
+tags:
+  - attack.persistence
+  - attack.privilege-escalation
+  - attack.t1546.003
+logsource:
+  product: windows
+  category: wmi_event
+detection:
+  selection:
+    EventID:
+      - 19   # WmiEventFilter activity detected
+      - 20   # WmiEventConsumer activity detected
+      - 21   # WmiEventConsumerToFilter activity detected
+  condition: selection
+falsepositives:
+  - Configuration management platforms using WMI subscriptions for inventory
+  - Endpoint management agents
+  - Hardware vendor monitoring utilities
+level: high
+fields:
+  - EventID
+  - Operation
+  - User
+  - Name
+  - Query
+  - Destination
+metadata:
+  ref: DE-ATK-0021
+  durability: behavioural
+  adversary_profile: [B]
+  platforms: [Windows]
+  environment_assumptions:
+    - "Sysmon WMI event auditing is enabled and not excluded"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0003, name: Persistence}
+      - {id: TA0004, name: Privilege Escalation}
+    techniques:
+      - {id: T1546.003, name: "Event Triggered Execution: Windows Management Instrumentation Event Subscription"}
+  telemetry:
+    - source: "Sysmon"
+      identifier: "Event ID 19, 20, 21"
+      default_state: "not-installed"
+      enabling_config: "Include WmiEvent with an empty exclude group per docs/04 §3.2; volume is genuinely low"
+      fields_used: [EventID, Operation, User, Name, Query, Type, Destination]
+      volume_class: low
+      retention_required_days: 365
+  fallback_logsource:
+    description: "WMI-Activity/Operational log, or periodic enumeration of root\\subscription via a scheduled collection script"
+    fidelity: reduced
+  false_positives:
+    - source: "Management and monitoring agents"
+      frequency: "at agent installation only"
+      discriminator: "Consumer destination references a vendor binary and the subscription is created during agent installation"
+      handling: "Enumerate existing legitimate subscriptions once, baseline them, and alert on anything new"
+  tuning:
+    permitted:
+      - "Baseline exclusion of enumerated legitimate subscriptions by name and consumer destination"
+    forbidden:
+      - "Do not exclude WMI event auditing to reduce volume - the volume is already low and this is one of the highest-fidelity persistence detections available"
+      - "Do not exclude by user; SYSTEM is the expected creating context for this technique"
+  severity_model:
+    base_impact: high
+    confidence: high
+    modifiers:
+      - "+1 if the consumer is a CommandLineEventConsumer or ActiveScriptEventConsumer"
+      - "+1 if the filter query references Win32_LogonSession, process creation, or a timer"
+      - "+1 if the destination references an interpreter or an encoded command"
+  triage:
+    - step: 1
+      question: "What is the consumer type and destination?"
+      data: "Sysmon EID 20 Destination field"
+      if_yes: "CommandLine or ActiveScript consumer invoking an interpreter - escalate to PB-0004 at P1"
+      if_no: "Continue"
+    - step: 2
+      question: "Does the subscription match a baselined management subscription?"
+      data: "Subscription baseline inventory"
+      if_yes: "Close as FP-ManagementAgent"
+      if_no: "Escalate; remove the subscription only after preserving its full definition"
+  response:
+    playbook: playbooks/PB-0004-endpoint-malware-execution.md
+    soar_entrypoint: soar.playbooks.persistence.handle_wmi_subscription
+    automation_class: contain-with-approval
+  validation:
+    status: validated
+    atomic_tests: ["T1546.003-1"]
+    independent_implementations: 2
+    notes: >
+      Validated with a PowerShell-registered filter-to-consumer binding and with an
+      mofcomp-compiled MOF file, confirming both registration paths produce the events.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 180
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=sysmon EventCode IN (19,20,21)
+    | table _time host EventCode Operation User Name Query Type Destination
+  sentinel_kql: |
+    Event
+    | where Source == "Microsoft-Windows-Sysmon" and EventID in (19, 20, 21)
+    | project TimeGenerated, Computer, EventID, RenderedDescription

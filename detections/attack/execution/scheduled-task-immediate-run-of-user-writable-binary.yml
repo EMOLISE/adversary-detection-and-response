@@ -1,0 +1,133 @@
+title: Scheduled Task Created and Immediately Executed Referencing a User-Writable Path
+id: 82b2c138-756a-5d45-a926-77f6fb1c2d48
+status: experimental
+description: >
+  Detects creation of a scheduled task whose action references a binary or script in a
+  user-writable location, where the task is run immediately or within a short window of
+  creation. Scheduled tasks are used both for persistence and as an execution primitive;
+  immediate execution of a freshly created task pointing at a user-writable path is
+  characteristic of the execution use rather than of administration.
+references:
+  - https://attack.mitre.org/techniques/T1053/005/
+author: EMO
+date: 2026-06-28
+modified: 2026-08-30
+tags:
+  - attack.execution
+  - attack.persistence
+  - attack.privilege-escalation
+  - attack.t1053.005
+logsource:
+  product: windows
+  service: security
+detection:
+  selection_create:
+    EventID: 4698
+  selection_path:
+    TaskContent|contains:
+      - '\Users\'
+      - '\AppData\'
+      - '\ProgramData\'
+      - '\Windows\Temp\'
+      - '\PerfLogs\'
+      - 'powershell'
+      - 'cmd.exe /c'
+      - 'mshta'
+      - 'rundll32'
+  condition: selection_create and selection_path
+falsepositives:
+  - Software installers creating update tasks in ProgramData
+  - Per-user application updaters
+  - Deployment tooling staging tasks temporarily
+level: high
+fields:
+  - TaskName
+  - TaskContent
+  - SubjectUserName
+  - ComputerName
+metadata:
+  ref: DE-ATK-0018
+  durability: technique
+  adversary_profile: [A, B]
+  platforms: [Windows]
+  environment_assumptions:
+    - "Object access auditing for scheduled tasks (4698) is enabled, or Task Scheduler operational log 106/200 is collected"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0002, name: Execution}
+      - {id: TA0003, name: Persistence}
+      - {id: TA0004, name: Privilege Escalation}
+    techniques:
+      - {id: T1053.005, name: "Scheduled Task/Job: Scheduled Task"}
+  telemetry:
+    - source: "Windows Security"
+      identifier: "EventID 4698 (task created), 4702 (task updated)"
+      default_state: "partial"
+      enabling_config: "Advanced Audit Policy > Object Access > Audit Other Object Access Events = Success"
+      fields_used: [TaskName, TaskContent, SubjectUserName, SubjectLogonId]
+      volume_class: low
+      retention_required_days: 180
+  false_positives:
+    - source: "Application updaters in ProgramData"
+      frequency: "daily"
+      discriminator: "Task author is a signed installer, the task name matches the vendor product, and the referenced binary is signed by the same vendor"
+      handling: "Exclude by task name pattern plus referenced binary signer"
+  tuning:
+    permitted:
+      - "Exclusion by task name pattern plus referenced binary signer for attested products"
+    forbidden:
+      - "Do not exclude tasks by author account; the creating account is the compromised one"
+      - "Do not exclude ProgramData wholesale - it is user-writable in many default configurations and is a common landing path"
+      - "Do not exclude tasks running as SYSTEM; running as SYSTEM is the escalation objective"
+  severity_model:
+    base_impact: high
+    confidence: medium
+    modifiers:
+      - "+2 if the task principal is SYSTEM and the creating user is not an administrator"
+      - "+1 if the task is deleted within an hour of creation"
+      - "+1 if the referenced binary is unsigned"
+      - "+1 if the task triggers on logon or at a high frequency"
+  triage:
+    - step: 1
+      question: "What binary does the task action reference, and is it signed?"
+      data: "TaskContent, file signature of the referenced path"
+      if_yes: "Unsigned or absent binary - escalate to PB-0004 and preserve the file"
+      if_no: "Continue"
+    - step: 2
+      question: "Does the task name and author match a known software product's update mechanism?"
+      data: "Software inventory, task author, referenced binary signer"
+      if_yes: "Close as FP-ApplicationUpdater and record the exclusion"
+      if_no: "Continue"
+    - step: 3
+      question: "Does the task run as SYSTEM while having been created by a non-administrative user?"
+      data: "Task principal in TaskContent, creating account privilege level"
+      if_yes: "Treat as privilege escalation; escalate to P1 and isolate"
+      if_no: "Escalate to Tier 2 for review"
+  response:
+    playbook: playbooks/PB-0004-endpoint-malware-execution.md
+    soar_entrypoint: soar.playbooks.execution.handle_scheduled_task_creation
+    automation_class: contain-with-approval
+  validation:
+    status: validated
+    atomic_tests: ["T1053.005-1", "T1053.005-2"]
+    independent_implementations: 2
+    notes: >
+      Validated with schtasks.exe creation and with a direct Task Scheduler COM API
+      registration from PowerShell, confirming detection is independent of the client used
+      to create the task.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 180
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=wineventlog EventCode=4698
+    | search TaskContent IN ("*\\Users\\*","*\\AppData\\*","*\\ProgramData\\*","*\\Windows\\Temp\\*","*powershell*","*mshta*","*rundll32*")
+    | table _time host SubjectUserName TaskName TaskContent
+  sentinel_kql: |
+    SecurityEvent
+    | where EventID == 4698
+    | where EventData has_any (@"\Users\", @"\AppData\", @"\ProgramData\", @"\Windows\Temp\", "powershell", "mshta", "rundll32")
+    | project TimeGenerated, Computer, SubjectUserName, EventData

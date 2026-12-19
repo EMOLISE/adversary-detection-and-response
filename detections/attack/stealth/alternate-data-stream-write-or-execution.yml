@@ -1,0 +1,109 @@
+title: Executable Content Written To or Executed From an NTFS Alternate Data Stream
+id: b78bb9a7-345f-5f3b-95a9-4ba45d1cf5ea
+status: experimental
+description: >
+  Detects writes to, and execution from, NTFS alternate data streams. Alternate data streams
+  hide content from ordinary directory listings and from many file-based inspection tools,
+  and outside the Zone.Identifier stream written by browsers they are rare in normal
+  enterprise operation.
+references:
+  - https://attack.mitre.org/techniques/T1564/004/
+author: EMO
+date: 2026-07-07
+modified: 2026-08-30
+tags:
+  - attack.stealth
+  - attack.t1564.004
+logsource:
+  product: windows
+  category: create_stream_hash
+detection:
+  selection:
+    EventID: 15
+  filter_zone:
+    TargetFilename|endswith: ':Zone.Identifier'
+  filter_known:
+    TargetFilename|contains:
+      - ':OECustomProperty'
+      - ':SmartScreen'
+  condition: selection and not filter_zone and not filter_known
+falsepositives:
+  - Browser and mail client metadata streams beyond Zone.Identifier
+  - Document management systems storing metadata in streams
+  - Backup software preserving stream data
+level: high
+fields:
+  - TargetFilename
+  - Image
+  - Hash
+  - Contents
+metadata:
+  ref: DE-ATK-0035
+  durability: technique
+  adversary_profile: [A, B]
+  platforms: [Windows]
+  environment_assumptions:
+    - "Sysmon FileCreateStreamHash (EID 15) is enabled"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0005, name: Stealth}
+    techniques:
+      - {id: T1564.004, name: "Hide Artifacts: NTFS File Attributes"}
+  telemetry:
+    - source: "Sysmon"
+      identifier: "Event ID 15 (FileCreateStreamHash)"
+      default_state: "not-installed"
+      enabling_config: "Add a FileCreateStreamHash rule group; exclude Zone.Identifier to keep volume low"
+      fields_used: [TargetFilename, Image, Hash, Contents]
+      volume_class: low
+      retention_required_days: 180
+  false_positives:
+    - source: "Document management metadata streams"
+      frequency: "continuous where deployed"
+      discriminator: "Stream name is a fixed product-specific name and the writing process is the product binary"
+      handling: "Exclude by stream name plus writing image signer"
+  tuning:
+    permitted:
+      - "Exclusion of specific named metadata streams written by inventoried products"
+    forbidden:
+      - "Do not exclude all streams on a given file type"
+      - "Do not exclude streams written by explorer.exe or by interpreters"
+  severity_model:
+    base_impact: high
+    confidence: high
+    modifiers:
+      - "+2 if a process is subsequently created with a command line referencing the stream"
+      - "+1 if the stream content hash matches a known executable file type"
+      - "+1 if the writing process is an interpreter"
+  triage:
+    - step: 1
+      question: "What is the stream name and which process wrote it?"
+      data: "TargetFilename, Image"
+      if_yes: "Inventoried product writing a documented metadata stream - close"
+      if_no: "Continue at high priority"
+    - step: 2
+      question: "Was the stream subsequently executed - is there a process creation referencing the stream path?"
+      data: "Process creation command lines containing a colon-delimited stream reference"
+      if_yes: "Confirmed execution from a hidden stream - escalate to PB-0004 at P1 and isolate"
+      if_no: "Collect the stream contents and escalate to Tier 2"
+  response:
+    playbook: playbooks/PB-0004-endpoint-malware-execution.md
+    soar_entrypoint: soar.playbooks.stealth.handle_alternate_data_stream
+    automation_class: contain-with-approval
+  validation:
+    status: validated
+    atomic_tests: ["T1564.004-1", "T1564.004-3"]
+    independent_implementations: 2
+    notes: >
+      Validated by writing an executable into a stream with PowerShell and by writing one
+      with the type command redirection form, then executing from the stream in both cases.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 180
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=sysmon EventCode=15 NOT TargetFilename="*:Zone.Identifier" NOT TargetFilename="*:SmartScreen"
+    | table _time host Image TargetFilename Hash Contents

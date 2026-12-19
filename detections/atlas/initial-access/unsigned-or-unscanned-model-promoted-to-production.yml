@@ -1,0 +1,126 @@
+title: Model Artefact Promoted to Production Without Signature Verification or Security Scan
+id: 06ec46e5-b68e-54b4-8645-ece7e99eec00
+status: experimental
+description: >
+  Detects promotion of a model version to a production stage where the artefact lacks a valid
+  signature, has no recorded scan result, or has a lineage that does not resolve to a known
+  training run. The model registry is a software supply chain, and promotion is the point at
+  which an unverified artefact becomes a production dependency.
+references:
+  - https://atlas.mitre.org/techniques/AML.T0010.003
+  - https://atlas.mitre.org/techniques/AML.T0058
+author: EMO
+date: 2026-08-02
+modified: 2026-08-30
+tags:
+  - atlas.initial-access
+  - atlas.aml.t0010.003
+  - atlas.aml.t0058
+logsource:
+  product: ai_platform
+  service: model_registry
+detection:
+  selection:
+    action: 'model.stage_transition'
+    target_stage:
+      - 'production'
+      - 'staging'
+  selection_missing:
+    signature_valid: 'false'
+  selection_unscanned:
+    scan_result:
+      - 'none'
+      - 'unknown'
+      - 'failed'
+  selection_lineage:
+    training_run_id: ''
+  condition: selection and (selection_missing or selection_unscanned or selection_lineage)
+falsepositives:
+  - Legacy models predating the signing and scanning requirement
+  - Emergency rollback to a previously deployed version
+level: critical
+fields:
+  - model_name
+  - model_version
+  - promoted_by
+  - artifact_sha256
+  - signature_valid
+  - scan_result
+metadata:
+  ref: DE-ATL-0013
+  durability: behavioural
+  adversary_profile: [D4]
+  platforms: [MLOps]
+  environment_assumptions:
+    - "Model artefacts are signed at the end of the training pipeline and verified at promotion"
+    - "A scanner evaluates artefacts for unsafe serialisation and embedded code before promotion"
+  mitre:
+    framework: atlas
+    version: "current"
+    tactics:
+      - {id: AML.TA0004, name: Initial Access}
+    techniques:
+      - {id: AML.T0010.003, name: "AI Supply Chain Compromise: Model"}
+      - {id: AML.T0058, name: "Publish Poisoned Models"}
+  telemetry:
+    - source: "Model registry"
+      identifier: "DS-40 stage transition events with lineage and scan metadata"
+      default_state: "partial"
+      enabling_config: "docs/04 §8.3; requires the registry to record signature and scan status as first-class metadata rather than as tags"
+      fields_used: [model_name, model_version, promoted_by, artifact_sha256, signature_valid, scan_result, training_run_id, dataset_versions]
+      volume_class: low
+      retention_required_days: 730
+  false_positives:
+    - source: "Legacy models predating the requirement"
+      frequency: "declining"
+      discriminator: "The model version was created before the signing requirement date"
+      handling: "Track legacy models as an exception register with remediation dates rather than suppressing the rule"
+  tuning:
+    permitted:
+      - "Time-limited exceptions from a legacy register with named owners and remediation dates"
+    forbidden:
+      - "Do not exclude promotions performed by the pipeline identity - a compromised pipeline is the primary threat here"
+      - "Do not accept a scan_result of unknown as passing"
+  severity_model:
+    base_impact: critical
+    confidence: high
+    modifiers:
+      - "+2 if the model serves a business-critical function"
+      - "+2 if the artefact hash does not match any known training run output"
+      - "+1 if the promoting principal is not the model's registered owner"
+  triage:
+    - step: 1
+      question: "Does the artefact hash correspond to a known training run output?"
+      data: "Training pipeline records, artefact hash"
+      if_yes: "Lineage intact - the gap is process, not compromise; require signing and re-scan before continuing"
+      if_no: "Escalate to P1; an artefact with no lineage has been promoted to production"
+    - step: 2
+      question: "Who promoted it, and were they authorised?"
+      data: "promoted_by, model ownership records"
+      if_yes: "Continue with the process finding"
+      if_no: "Treat the promoting identity as compromised and escalate to PB-0012"
+    - step: 3
+      question: "Is the model currently serving traffic?"
+      data: "Serving infrastructure state"
+      if_yes: "Roll back to the last verified version immediately, then investigate"
+      if_no: "Block the promotion and investigate"
+  response:
+    playbook: playbooks/PB-0013-ai-supply-chain-compromise.md
+    soar_entrypoint: soar.playbooks.ai_initial_access.handle_unverified_model_promotion
+    automation_class: contain-auto
+  validation:
+    status: validated
+    atomic_tests: ["ATLAS-IA-001"]
+    independent_implementations: 2
+    notes: >
+      Validated in the lab registry by promoting an unsigned artefact and by promoting an
+      artefact whose lineage reference had been removed, confirming both conditions fire.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 90
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=mlops sourcetype=model_registry:audit action="model.stage_transition" target_stage IN ("production","staging")
+    | where signature_valid="false" OR scan_result IN ("none","unknown","failed") OR isnull(training_run_id) OR training_run_id=""
+    | table _time model_name model_version promoted_by artifact_sha256 signature_valid scan_result training_run_id

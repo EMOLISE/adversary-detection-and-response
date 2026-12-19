@@ -1,0 +1,169 @@
+title: Endpoint Security Service Stopped, Disabled, or Its Driver Unloaded
+id: 390cbe75-8120-51df-8bb3-0a07b35ac0c4
+status: experimental
+description: >
+  Detects attempts to stop, disable, or unload endpoint security services and drivers via
+  service control, registry start-type modification, WMI, or driver unload. This behaviour
+  has effectively no legitimate analogue outside a controlled maintenance window and is one
+  of the strongest single indicators that an intrusion has reached the pre-impact stage.
+references:
+  - https://attack.mitre.org/techniques/T1562/001/
+author: EMO
+date: 2026-07-09
+modified: 2026-08-30
+tags:
+  - attack.defense-impairment
+  - attack.t1562.001
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  selection_sc:
+    Image|endswith:
+      - '\sc.exe'
+      - '\net.exe'
+      - '\net1.exe'
+      - '\powershell.exe'
+      - '\pwsh.exe'
+      - '\wmic.exe'
+    CommandLine|contains:
+      - 'stop '
+      - 'delete '
+      - 'config '
+      - 'Stop-Service'
+      - 'Set-Service'
+      - 'Remove-Service'
+      - 'start= disabled'
+      - 'start=disabled'
+  selection_target:
+    CommandLine|contains:
+      - 'Sense'
+      - 'WinDefend'
+      - 'MsMpSvc'
+      - 'SecurityHealthService'
+      - 'wscsvc'
+      - 'CSFalcon'
+      - 'SentinelAgent'
+      - 'cbdefense'
+      - 'cyserver'
+      - 'TmCCSF'
+      - 'SepMasterService'
+      - 'EventLog'
+      - 'Sysmon'
+      - 'AMSI'
+  selection_registry_disable:
+    CommandLine|contains|all:
+      - 'HKLM\SYSTEM\CurrentControlSet\Services\'
+      - 'Start'
+      - '/d 4'
+  condition: (selection_sc and selection_target) or selection_registry_disable
+falsepositives:
+  - Approved maintenance performed by endpoint engineering during a change window
+  - Security product upgrades that stop the service as part of installation
+level: critical
+fields:
+  - Image
+  - CommandLine
+  - User
+  - ParentImage
+  - ComputerName
+metadata:
+  ref: DE-ATK-0037
+  durability: behavioural
+  adversary_profile: [A, B]
+  platforms: [Windows]
+  environment_assumptions:
+    - "EDR tamper protection is enabled; this rule detects attempts even where protection blocks them"
+    - "Security service names are maintained as data so the list survives product changes"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0112, name: Defense Impairment}
+    techniques:
+      - {id: T1562.001, name: "Impair Defenses: Disable or Modify Tools"}
+  telemetry:
+    - source: "Sysmon / Windows Security"
+      identifier: "EID 1 / 4688 with command line"
+      default_state: "disabled"
+      enabling_config: "docs/04 §3.1"
+      fields_used: [Image, CommandLine, ParentImage, User]
+      volume_class: high
+      retention_required_days: 365
+    - source: "Windows System log"
+      identifier: "EventID 7036 (service state change), 7040 (start type change)"
+      default_state: "enabled"
+      enabling_config: "No configuration; provides the outcome even when the command line is not captured"
+      fields_used: [ServiceName, State, StartType]
+      volume_class: medium
+      retention_required_days: 365
+    - source: "EDR"
+      identifier: "Tamper protection events and agent heartbeat"
+      default_state: "enabled"
+      enabling_config: "Ensure heartbeat absence generates an alert - see docs/04 §9"
+      fields_used: [agent_state, tamper_event]
+      volume_class: low
+      retention_required_days: 365
+  false_positives:
+    - source: "Approved maintenance and product upgrades"
+      frequency: "monthly"
+      discriminator: "A change record covers the host and window, and the parent process is the product's own installer"
+      handling: "Suppress only within an attested change window, automatically re-enabling afterwards"
+  tuning:
+    permitted:
+      - "Time-bounded suppression during an attested change window"
+    forbidden:
+      - "Do not create a standing exclusion for any account, including endpoint engineering accounts"
+      - "Do not exclude the EventLog or Sysmon service names"
+      - "Do not reduce severity - this rule exists to be loud"
+  severity_model:
+    base_impact: critical
+    confidence: high
+    modifiers:
+      - "+1 if the host is a server or tier-0 asset"
+      - "+1 if multiple hosts show the same activity within an hour"
+      - "+1 if shadow copy deletion or backup tampering follows"
+      - "-2 only within an attested change window"
+  triage:
+    - step: 1
+      question: "Is there an approved change record covering this host and time?"
+      data: "Change management system"
+      if_yes: "Verify the change scope matches exactly, then close"
+      if_no: "Treat as P1 immediately; do not wait for further corroboration"
+    - step: 2
+      question: "Did the security agent actually stop - is the heartbeat missing?"
+      data: "EDR console agent state, service state events"
+      if_yes: "Isolate the host at the network level, since endpoint controls can no longer be relied on"
+      if_no: "Tamper protection blocked the attempt; still treat the host as compromised and continue"
+    - step: 3
+      question: "Are other hosts showing the same behaviour?"
+      data: "Aggregation across the estate for the last 4 hours"
+      if_yes: "Declare an incident under PB-0008; this pattern immediately precedes mass impact"
+      if_no: "Continue PB-0004 scoped to the host"
+  response:
+    playbook: playbooks/PB-0008-ransomware.md
+    soar_entrypoint: soar.playbooks.defense_impairment.handle_security_tooling_tamper
+    automation_class: contain-auto
+  validation:
+    status: validated
+    atomic_tests: ["T1562.001-1", "T1562.001-5"]
+    independent_implementations: 3
+    notes: >
+      Validated with sc.exe stop, with a PowerShell Stop-Service call, and with a registry
+      start-type modification to disabled, each against a benign lab service named to match
+      the target list.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 90
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=sysmon EventCode=1
+    | where match(CommandLine,"(?i)(stop|delete|config|Stop-Service|Set-Service|Remove-Service|start=\s?disabled)")
+        AND match(CommandLine,"(?i)(Sense|WinDefend|MsMpSvc|SecurityHealthService|wscsvc|CSFalcon|SentinelAgent|cbdefense|cyserver|SepMasterService|EventLog|Sysmon)")
+    | table _time host User ParentImage Image CommandLine
+  sentinel_kql: |
+    DeviceProcessEvents
+    | where ProcessCommandLine has_any ("stop","delete","config","Stop-Service","Set-Service","Remove-Service","start= disabled")
+    | where ProcessCommandLine has_any ("Sense","WinDefend","MsMpSvc","SecurityHealthService","wscsvc","CSFalcon","SentinelAgent","cbdefense","SepMasterService","EventLog","Sysmon")
+    | project Timestamp, DeviceName, AccountName, InitiatingProcessFileName, ProcessCommandLine

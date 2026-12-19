@@ -1,0 +1,131 @@
+title: LLM Gateway Bypass Detected by Provider Usage Reconciliation Discrepancy
+id: 805d0cf1-4014-5ddd-b638-2b7dfb4c9753
+status: experimental
+description: >
+  Detects a discrepancy between token usage reported by the model provider and token usage
+  recorded by the internal gateway. A positive discrepancy means model calls occurred that
+  the gateway did not see, which invalidates every other AI detection in this repository for
+  the traffic concerned. This is a control-integrity detection rather than an attack
+  detection.
+references:
+  - https://atlas.mitre.org/techniques/AML.T0040
+author: EMO
+date: 2026-07-31
+modified: 2026-08-30
+tags:
+  - atlas.ai-model-access
+  - atlas.aml.t0040
+logsource:
+  product: ai_platform
+  service: billing_reconciliation
+detection:
+  selection:
+    reconciliation_status: 'discrepancy'
+  condition: selection
+falsepositives:
+  - Timing differences between provider billing periods and internal accounting
+  - Provider-side retries counted once internally and twice externally
+  - Rounding in provider aggregation
+level: high
+fields:
+  - provider
+  - model
+  - provider_tokens
+  - gateway_tokens
+  - discrepancy_pct
+  - period
+metadata:
+  ref: DE-ATL-0010
+  durability: behavioural
+  adversary_profile: [D2, D3]
+  platforms: [LLM gateway]
+  environment_assumptions:
+    - "Provider API keys are issued only to the gateway"
+    - "A daily reconciliation job compares provider usage reporting with gateway token accounting"
+    - "Egress filtering blocks direct provider endpoints from application subnets"
+  mitre:
+    framework: atlas
+    version: "current"
+    tactics:
+      - {id: AML.TA0000, name: AI Model Access}
+    techniques:
+      - {id: AML.T0040, name: "AI Model Inference API Access"}
+  telemetry:
+    - source: "Model provider usage API"
+      identifier: "Daily token usage by key and model"
+      default_state: "partial"
+      enabling_config: "Schedule a daily pull of provider usage reporting into the SIEM; see soar/soar/connectors/llm_gateway.py"
+      fields_used: [provider, model, tokens, period, api_key_id]
+      volume_class: low
+      retention_required_days: 730
+    - source: "LLM gateway"
+      identifier: "DS-41 token accounting aggregated daily"
+      default_state: "not-present"
+      enabling_config: "docs/04 §8.3"
+      fields_used: [model, tokens_in, tokens_out, period]
+      volume_class: low
+      retention_required_days: 730
+  false_positives:
+    - source: "Billing period boundary effects"
+      frequency: "monthly"
+      discriminator: "The discrepancy resolves when the comparison window is shifted by the provider's reporting lag"
+      handling: "Compare over a 3-day trailing window rather than a single day"
+  tuning:
+    permitted:
+      - "Adjustment of the comparison window to match the provider's reporting lag"
+      - "A tolerance band of up to 2 percent for rounding"
+    forbidden:
+      - "Do not raise the tolerance band to silence a persistent discrepancy - a persistent discrepancy is the finding"
+      - "Do not disable the reconciliation because the gateway is believed to be the only path; that belief is exactly what this control tests"
+  severity_model:
+    base_impact: high
+    confidence: medium
+    modifiers:
+      - "+2 if the discrepancy persists for more than three consecutive days"
+      - "+2 if the discrepancy exceeds 10 percent of provider-reported usage"
+      - "+1 if the affected model handles regulated or confidential data"
+  triage:
+    - step: 1
+      question: "Does the discrepancy persist when the comparison window is shifted for reporting lag?"
+      data: "Reconciliation over a 3-day trailing window"
+      if_yes: "Genuine discrepancy - continue at high priority"
+      if_no: "Reporting lag artefact; close and adjust the window"
+    - step: 2
+      question: "Which network sources reached the provider endpoints directly?"
+      data: "Egress proxy and firewall logs for provider domains, excluding the gateway"
+      if_yes: "Identify the bypassing application and route it through the gateway; treat the exposure window as unmonitored"
+      if_no: "Continue; the bypass may be from a network segment without egress logging, which is itself a finding"
+    - step: 3
+      question: "Was a provider API key issued outside the gateway?"
+      data: "Provider key inventory, secrets manager audit"
+      if_yes: "Revoke the key and investigate how it was issued"
+      if_no: "Escalate to PB-0012; unexplained provider usage with no attributable source requires investigation as potential credential theft"
+  response:
+    playbook: playbooks/PB-0012-ai-system-compromise.md
+    soar_entrypoint: soar.playbooks.ai_model_access.handle_gateway_bypass
+    automation_class: enrich
+  validation:
+    status: logic-reviewed
+    atomic_tests: ["ATLAS-MA-001"]
+    independent_implementations: 1
+    notes: >
+      Validated in the lab by issuing calls to a provider directly, bypassing the gateway,
+      and confirming the reconciliation job surfaced the discrepancy on the following run.
+      Only one implementation was tested because the detection is of the discrepancy itself
+      rather than of any particular bypass method, and the bypass method is not observable
+      to the rule by construction.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 90
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=ai_billing
+    | stats sum(provider_tokens) AS provider_tokens by model, period
+    | join type=left model period
+        [ search index=ai_gateway sourcetype=llm:completion
+          | stats sum(cost.input_tokens)+sum(cost.output_tokens) AS gateway_tokens by model.name, period
+          | rename model.name AS model ]
+    | eval discrepancy_pct=round(100*(provider_tokens-gateway_tokens)/provider_tokens,2)
+    | where discrepancy_pct > 2
+    | table period model provider_tokens gateway_tokens discrepancy_pct

@@ -1,0 +1,133 @@
+title: Process Creation via WMI Win32_Process Create
+id: 9eb6efea-7c3a-5887-84c5-bbe3674d2be3
+status: experimental
+description: >
+  Detects process creation whose parent is the WMI provider host, which indicates execution
+  requested through WMI. WMI process creation is used both for local execution from scripts
+  and for remote execution during lateral movement; the parent relationship is the invariant
+  regardless of the client tooling used.
+references:
+  - https://attack.mitre.org/techniques/T1047/
+author: EMO
+date: 2026-06-26
+modified: 2026-08-30
+tags:
+  - attack.execution
+  - attack.lateral-movement
+  - attack.t1047
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  selection:
+    ParentImage|endswith: '\WmiPrvSE.exe'
+  filter_known:
+    Image|endswith:
+      - '\WmiApSrv.exe'
+      - '\wmiadap.exe'
+  condition: selection and not filter_known
+falsepositives:
+  - Configuration management platforms using WMI for remote execution
+  - Monitoring and inventory agents querying via WMI
+  - Vendor deployment tooling
+level: medium
+fields:
+  - Image
+  - CommandLine
+  - User
+  - ComputerName
+metadata:
+  ref: DE-ATK-0014
+  durability: technique
+  adversary_profile: [A, B]
+  platforms: [Windows]
+  environment_assumptions:
+    - "Process creation telemetry with parent image path"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0002, name: Execution}
+      - {id: TA0008, name: Lateral Movement}
+    techniques:
+      - {id: T1047, name: "Windows Management Instrumentation"}
+  telemetry:
+    - source: "Sysmon"
+      identifier: "Event ID 1 (ProcessCreate)"
+      default_state: "not-installed"
+      enabling_config: "docs/04 §3.2"
+      fields_used: [Image, ParentImage, CommandLine, User, IntegrityLevel]
+      volume_class: high
+      retention_required_days: 90
+    - source: "Windows Security"
+      identifier: "EventID 4688 correlated with 4624 logon type 3"
+      default_state: "disabled"
+      enabling_config: "docs/04 §3.1"
+      fields_used: [NewProcessName, ParentProcessName, CommandLine]
+      volume_class: high
+      retention_required_days: 90
+  false_positives:
+    - source: "Configuration management using WMI"
+      frequency: "hourly"
+      discriminator: "Originating account is the management service account and the source host is a known management server"
+      handling: "Exclude by the combination of source host and service account, held as data"
+    - source: "Inventory agents"
+      frequency: "daily"
+      discriminator: "Fixed command line invoking an inventory binary from Program Files"
+      handling: "Exclude by exact image path and signer"
+  tuning:
+    permitted:
+      - "Exclusion by originating management host plus service account pair"
+      - "Exclusion of specific signed inventory binaries by path and signer"
+    forbidden:
+      - "Do not exclude WmiPrvSE.exe as a parent generally - that removes the detection"
+      - "Do not exclude cmd.exe or powershell.exe as children of WmiPrvSE.exe"
+  severity_model:
+    base_impact: medium
+    confidence: medium
+    modifiers:
+      - "+2 if the child is an interpreter and the originating logon is a network logon from a workstation"
+      - "+1 if the target host is tier-0"
+      - "+1 if the command line references a UNC path or an encoded payload"
+      - "-1 if the originating host is an attested management server"
+  triage:
+    - step: 1
+      question: "Which remote host initiated the WMI call?"
+      data: "Correlate the nearest preceding 4624 logon type 3 on the target with the WmiPrvSE process start"
+      if_yes: "An attested management server - verify the command line matches a deployment record and close"
+      if_no: "A workstation or unexpected server - continue at high priority"
+    - step: 2
+      question: "Is the command line consistent with administration, or does it show discovery, download, or credential access?"
+      data: "CommandLine field"
+      if_yes: "Escalate to PB-0006 as suspected lateral movement"
+      if_no: "Continue"
+    - step: 3
+      question: "Has the same source host initiated WMI execution against multiple targets recently?"
+      data: "Aggregation across hosts by originating logon source"
+      if_yes: "Treat as active lateral movement; escalate to P1 and isolate the source host"
+      if_no: "Escalate to Tier 2 for review"
+  response:
+    playbook: playbooks/PB-0006-lateral-movement.md
+    soar_entrypoint: soar.playbooks.execution.handle_wmi_process_creation
+    automation_class: contain-with-approval
+  validation:
+    status: validated
+    atomic_tests: ["T1047-1", "T1047-4"]
+    independent_implementations: 2
+    notes: >
+      Validated with wmic process call create and with a PowerShell CIM method invocation
+      from a second host, confirming detection independent of client tooling.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 180
+    last_reviewed: 2026-08-30
+conversions:
+  sentinel_kql: |
+    DeviceProcessEvents
+    | where InitiatingProcessFileName =~ "WmiPrvSE.exe"
+    | where FileName !in~ ("WmiApSrv.exe","wmiadap.exe")
+    | project Timestamp, DeviceName, AccountName, FileName, ProcessCommandLine
+  splunk: |
+    index=sysmon EventCode=1 ParentImage="*\\WmiPrvSE.exe"
+      NOT Image IN ("*\\WmiApSrv.exe","*\\wmiadap.exe")
+    | table _time host User Image CommandLine

@@ -1,0 +1,145 @@
+title: User Consent Granted to a Third-Party Application Requesting High-Privilege Mail or File Scopes
+id: 15f44aa2-fb8a-5192-8154-6c59656cb0a4
+status: experimental
+description: >
+  Detects a user granting OAuth consent to an application that is not in the approved
+  application inventory and that requests scopes permitting mailbox, file, or directory
+  access. Consent phishing bypasses password and MFA controls entirely because the victim
+  authenticates legitimately; the resulting refresh token provides durable access that
+  survives password reset.
+references:
+  - https://attack.mitre.org/techniques/T1528/
+  - https://attack.mitre.org/techniques/T1566/002/
+author: EMO
+date: 2026-06-22
+modified: 2026-08-30
+tags:
+  - attack.initial-access
+  - attack.credential-access
+  - attack.persistence
+  - attack.t1528
+  - attack.t1566.002
+logsource:
+  product: azure
+  service: auditlogs
+detection:
+  selection:
+    OperationName:
+      - 'Consent to application'
+      - 'Add delegated permission grant'
+      - 'Add app role assignment grant to user'
+  high_privilege_scopes:
+    ConsentScopes|contains:
+      - 'Mail.Read'
+      - 'Mail.ReadWrite'
+      - 'Mail.Send'
+      - 'Files.Read.All'
+      - 'Files.ReadWrite.All'
+      - 'Sites.Read.All'
+      - 'Directory.Read.All'
+      - 'User.Read.All'
+      - 'offline_access'
+  condition: selection and high_privilege_scopes
+falsepositives:
+  - Legitimate SaaS integrations adopted by business units without security review
+  - Developer test applications registered in the tenant
+level: high
+fields:
+  - InitiatedBy
+  - TargetResources
+  - ConsentScopes
+  - AppId
+  - AppDisplayName
+metadata:
+  ref: DE-ATK-0010
+  durability: behavioural
+  adversary_profile: [A, B]
+  platforms: [Entra ID, M365]
+  environment_assumptions:
+    - "An approved-application inventory exists and is queryable at alert time"
+    - "User consent is not fully disabled; where it is, this rule detects admin consent instead"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0001, name: Initial Access}
+      - {id: TA0003, name: Persistence}
+      - {id: TA0006, name: Credential Access}
+    techniques:
+      - {id: T1528, name: "Steal Application Access Token"}
+      - {id: T1566.002, name: "Phishing: Spearphishing Link"}
+  telemetry:
+    - source: "Entra ID audit log"
+      identifier: "Consent and permission grant operations"
+      default_state: "enabled"
+      enabling_config: "Export the AuditLogs diagnostic category"
+      fields_used: [OperationName, InitiatedBy, TargetResources, ConsentScopes, AppId]
+      volume_class: medium
+      retention_required_days: 365
+  false_positives:
+    - source: "Business-adopted SaaS integrations"
+      frequency: "weekly"
+      discriminator: "Publisher is verified, the application has a substantial tenant-wide user base, and it appears in procurement records"
+      handling: "Maintain an approved-application inventory as data; add applications after review rather than suppressing the rule"
+  tuning:
+    permitted:
+      - "Exclude application IDs present in the approved-application inventory"
+    forbidden:
+      - "Do not exclude by application display name; display names are attacker-chosen and frequently impersonate known products"
+      - "Do not exclude publisher-verified applications automatically; publisher verification is obtainable by an adversary"
+      - "Do not narrow the scope list to remove offline_access - the refresh token is the persistence mechanism"
+  severity_model:
+    base_impact: high
+    confidence: medium
+    modifiers:
+      - "+1 if the application was registered in the tenant within the last 30 days"
+      - "+1 if the consenting principal is privileged"
+      - "+1 if more than five users consent to the same application within 24 hours"
+      - "+1 if the reply URL domain does not match the publisher domain"
+  triage:
+    - step: 1
+      question: "Is the application in the approved-application inventory?"
+      data: "data/approved_applications.yml, procurement records"
+      if_yes: "Close as FP-ApprovedApplication"
+      if_no: "Continue"
+    - step: 2
+      question: "How many users have consented to this application, and over what period?"
+      data: "Entra audit log filtered on AppId"
+      if_yes: "Multiple users in a short window indicates a campaign - escalate to PB-0002, revoke the service principal tenant-wide"
+      if_no: "Continue"
+    - step: 3
+      question: "Has the application's service principal accessed mailbox or file data?"
+      data: "M365 unified audit log filtered on the application ID"
+      if_yes: "Escalate to PB-0003 as a data access incident; enumerate accessed items for notification assessment"
+      if_no: "Revoke consent, disable the service principal, notify the user, close"
+  response:
+    playbook: playbooks/PB-0003-credential-compromise.md
+    soar_entrypoint: soar.playbooks.initial_access.handle_oauth_consent
+    automation_class: contain-with-approval
+  validation:
+    status: validated
+    atomic_tests: ["CUSTOM-IA-003"]
+    independent_implementations: 2
+    notes: >
+      Validated in a lab tenant by registering a multi-tenant application requesting
+      Mail.Read and offline_access and consenting from two different principals, once via
+      the standard consent URL and once via an admin-consent URL.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 180
+    last_reviewed: 2026-08-30
+conversions:
+  sentinel_kql: |
+    AuditLogs
+    | where OperationName in ("Consent to application","Add delegated permission grant","Add app role assignment grant to user")
+    | extend Scopes = tostring(parse_json(tostring(TargetResources))[0].modifiedProperties)
+    | where Scopes has_any ("Mail.Read","Mail.ReadWrite","Mail.Send","Files.Read.All","Files.ReadWrite.All","Sites.Read.All","Directory.Read.All","offline_access")
+    | extend AppId = tostring(parse_json(tostring(TargetResources))[0].id)
+    | join kind=leftanti (externaldata(AppId:string)[@"approved_applications.csv"] with (format="csv")) on AppId
+    | project TimeGenerated, InitiatedBy, AppId, Scopes, OperationName
+  splunk: |
+    index=azure sourcetype="azure:aad:audit"
+      operationName IN ("Consent to application","Add delegated permission grant")
+    | search consentScopes IN ("*Mail.Read*","*Mail.ReadWrite*","*Files.ReadWrite.All*","*offline_access*")
+    | lookup approved_applications app_id AS appId OUTPUT approved
+    | where isnull(approved)

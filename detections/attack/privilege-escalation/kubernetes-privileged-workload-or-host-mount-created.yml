@@ -1,0 +1,134 @@
+title: Kubernetes Workload Created With Privileged Security Context or Host Path Mount
+id: 7fc0d09a-4fd6-55ae-92cc-92cdb4b19fbd
+status: experimental
+description: >
+  Detects creation or modification of a workload requesting a privileged security context,
+  host namespace sharing, dangerous capabilities, or a host path mount. Each of these
+  provides a direct path from container to node, and each is rare in a well-governed
+  production cluster.
+references:
+  - https://attack.mitre.org/techniques/T1611/
+author: EMO
+date: 2026-07-04
+modified: 2026-08-30
+tags:
+  - attack.privilege-escalation
+  - attack.stealth
+  - attack.t1611
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  selection:
+    verb:
+      - 'create'
+      - 'update'
+      - 'patch'
+    objectRef.resource:
+      - 'pods'
+      - 'deployments'
+      - 'daemonsets'
+      - 'statefulsets'
+      - 'jobs'
+  privileged_indicators:
+    requestObject|contains:
+      - '"privileged":true'
+      - '"hostPID":true'
+      - '"hostNetwork":true'
+      - '"hostIPC":true'
+      - '"hostPath"'
+      - '"SYS_ADMIN"'
+      - '"SYS_PTRACE"'
+      - '"allowPrivilegeEscalation":true'
+  condition: selection and privileged_indicators
+falsepositives:
+  - CNI, CSI, and node monitoring DaemonSets that legitimately require host access
+  - Security agents deployed as privileged DaemonSets
+  - Cluster autoscaler and node problem detector components
+level: high
+fields:
+  - user.username
+  - objectRef.namespace
+  - objectRef.name
+  - requestObject
+metadata:
+  ref: DE-ATK-0029
+  durability: behavioural
+  adversary_profile: [A, B]
+  platforms: [Kubernetes]
+  environment_assumptions:
+    - "Kubernetes audit logging at RequestResponse level for workload creation (docs/04 §5.3)"
+    - "An inventory of legitimately privileged workloads exists"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0004, name: Privilege Escalation}
+      - {id: TA0005, name: Stealth}
+    techniques:
+      - {id: T1611, name: "Escape to Host"}
+  telemetry:
+    - source: "Kubernetes API server audit log"
+      identifier: "RequestResponse level for pods and controllers"
+      default_state: "disabled"
+      enabling_config: "docs/04 §5.3"
+      fields_used: [user.username, verb, objectRef, requestObject, responseStatus]
+      volume_class: very-high
+      retention_required_days: 90
+  false_positives:
+    - source: "Infrastructure DaemonSets requiring host access"
+      frequency: "at deployment and upgrade"
+      discriminator: "Workload name and namespace match the privileged-workload inventory, and the service account is the component's own"
+      handling: "Maintain the privileged-workload inventory as data; alert on anything outside it"
+  tuning:
+    permitted:
+      - "Exclusion of inventoried privileged workloads by namespace, name, and service account"
+    forbidden:
+      - "Do not exclude by namespace alone; kube-system is a target namespace precisely because it is commonly excluded"
+      - "Do not exclude hostPath mounts of /var/run/docker.sock or the containerd socket under any circumstances"
+  severity_model:
+    base_impact: high
+    confidence: medium
+    modifiers:
+      - "+2 if the host path mounted is a container runtime socket, /etc, or the root filesystem"
+      - "+1 if the requesting principal is a user rather than a controller service account"
+      - "+1 if the namespace is production"
+      - "-1 if the workload matches the privileged-workload inventory"
+  triage:
+    - step: 1
+      question: "Does the workload appear in the privileged-workload inventory?"
+      data: "data/k8s_privileged_workloads.yml"
+      if_yes: "Verify the requesting principal matches the expected deployment identity, then close"
+      if_no: "Continue at high priority"
+    - step: 2
+      question: "What exactly is being granted - which host path, which capabilities?"
+      data: "requestObject security context and volumes"
+      if_yes: "Runtime socket, root filesystem, or SYS_ADMIN - treat as container escape attempt, escalate to PB-0007 at P1"
+      if_no: "Continue"
+    - step: 3
+      question: "Who requested it, and is there a change record?"
+      data: "user.username, change management system"
+      if_yes: "Verify and close"
+      if_no: "Delete the workload after preserving its manifest, and investigate the principal's other activity"
+  response:
+    playbook: playbooks/PB-0007-cloud-and-container-compromise.md
+    soar_entrypoint: soar.playbooks.privilege_escalation.handle_privileged_pod
+    automation_class: contain-with-approval
+  validation:
+    status: validated
+    atomic_tests: ["CUSTOM-PE-003"]
+    independent_implementations: 2
+    notes: >
+      Validated by applying a privileged pod manifest with kubectl and by creating an
+      equivalent pod through a direct API call with a service account token.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 180
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=k8s_audit verb IN ("create","update","patch") objectRef.resource IN ("pods","deployments","daemonsets","statefulsets","jobs")
+    | search requestObject IN ("*\"privileged\":true*","*\"hostPID\":true*","*\"hostNetwork\":true*","*hostPath*","*SYS_ADMIN*","*SYS_PTRACE*")
+    | lookup k8s_privileged_workloads namespace AS objectRef.namespace name AS objectRef.name OUTPUT approved
+    | where isnull(approved)
+    | table _time user.username objectRef.namespace objectRef.name verb

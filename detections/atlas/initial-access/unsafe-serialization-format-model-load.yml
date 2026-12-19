@@ -1,0 +1,138 @@
+title: Model Loaded From an Unsafe Serialisation Format Capable of Code Execution
+id: 1515e564-985e-53f3-a4fd-244a0d3b7dea
+status: experimental
+description: >
+  Detects loading of model artefacts in serialisation formats that execute code during
+  deserialisation, and detects process creation or network activity initiated by a model
+  loading process. Several widely used model formats are arbitrary-code-execution vectors by
+  design, so loading an untrusted artefact is equivalent to running an untrusted binary.
+references:
+  - https://atlas.mitre.org/techniques/AML.T0011.000
+  - https://atlas.mitre.org/techniques/AML.T0010.001
+author: EMO
+date: 2026-08-02
+modified: 2026-08-30
+tags:
+  - atlas.initial-access
+  - atlas.execution
+  - atlas.aml.t0011.000
+  - atlas.aml.t0010.001
+logsource:
+  category: process_creation
+detection:
+  selection_load:
+    CommandLine|contains:
+      - 'torch.load'
+      - 'pickle.load'
+      - 'joblib.load'
+      - 'dill.load'
+      - 'keras.models.load_model'
+      - 'numpy.load'
+  selection_ext:
+    file_path|endswith:
+      - '.pkl'
+      - '.pickle'
+      - '.pt'
+      - '.pth'
+      - '.bin'
+      - '.h5'
+      - '.joblib'
+  selection_child:
+    ParentImage|endswith:
+      - '/python3'
+      - '\python.exe'
+    Image|endswith:
+      - '/sh'
+      - '/bash'
+      - '\cmd.exe'
+      - '\powershell.exe'
+      - '/curl'
+      - '/wget'
+  condition: (selection_load and selection_ext) or selection_child
+falsepositives:
+  - Legitimate model loading in training and serving pipelines
+  - Python processes legitimately invoking shell utilities in data pipelines
+level: high
+fields:
+  - Image
+  - CommandLine
+  - ParentImage
+  - file_path
+  - User
+metadata:
+  ref: DE-ATL-0014
+  durability: behavioural
+  adversary_profile: [D4]
+  platforms: [MLOps, Linux]
+  environment_assumptions:
+    - "Process telemetry is available on training and serving hosts"
+    - "Safe serialisation formats are preferred by policy, so unsafe format use is exceptional and reviewable"
+  mitre:
+    framework: atlas
+    version: "current"
+    tactics:
+      - {id: AML.TA0004, name: Initial Access}
+      - {id: AML.TA0005, name: Execution}
+    techniques:
+      - {id: AML.T0011.000, name: "User Execution: Unsafe AI Artifacts"}
+      - {id: AML.T0010.001, name: "AI Supply Chain Compromise: AI Software"}
+  telemetry:
+    - source: "auditd / EDR"
+      identifier: "Process creation on MLOps hosts"
+      default_state: "partial"
+      enabling_config: "docs/04 §4.1"
+      fields_used: [exe, argv, ppid, uid, file_path]
+      volume_class: high
+      retention_required_days: 180
+  false_positives:
+    - source: "Legitimate pipeline model loading"
+      frequency: "continuous"
+      discriminator: "The artefact loaded is a signed, registry-resolved version and no child process or network activity follows"
+      handling: "Alert on the child-process condition primarily; treat the format condition as an inventory signal for the safe-format migration backlog"
+  tuning:
+    permitted:
+      - "Routing of the format-only condition to a governance backlog rather than the alert queue"
+    forbidden:
+      - "Do not exclude python processes spawning shells on MLOps hosts - that is the exploitation signature"
+      - "Do not exclude artefacts because they came from an internal registry; internal registries are supply chain targets"
+  severity_model:
+    base_impact: high
+    confidence: medium
+    modifiers:
+      - "+3 if a shell, network utility, or outbound connection follows the load within 30 seconds"
+      - "+2 if the artefact was not resolved through the model registry"
+      - "+1 if the host has access to production credentials"
+  triage:
+    - step: 1
+      question: "Did a child process or outbound connection follow the load?"
+      data: "Process and network telemetry correlated on the loading process"
+      if_yes: "Treat as arbitrary code execution from a model artefact - isolate the host, escalate to PB-0013 at P1"
+      if_no: "Continue"
+    - step: 2
+      question: "Where did the artefact come from - the registry, a public hub, or a local path?"
+      data: "Artefact path and origin"
+      if_yes: "Public hub or ad hoc path - quarantine the artefact and scan it"
+      if_no: "Record for the safe-format migration backlog and close"
+  response:
+    playbook: playbooks/PB-0013-ai-supply-chain-compromise.md
+    soar_entrypoint: soar.playbooks.ai_initial_access.handle_unsafe_model_load
+    automation_class: contain-with-approval
+  validation:
+    status: validated
+    atomic_tests: ["ATLAS-IA-002"]
+    independent_implementations: 2
+    notes: >
+      Validated with a crafted artefact executing a benign command on deserialisation in two
+      different formats, confirming detection through the child-process condition
+      independent of the specific format.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 90
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=linux sourcetype=linux:audit type=EXECVE
+    | eval cmd=mvjoin(argv," ")
+    | where (match(ppid_exe,"python3?$") AND match(exe,"/(ba|d|z)?sh$|/curl$|/wget$"))
+        OR match(cmd,"(torch\.load|pickle\.load|joblib\.load|dill\.load|load_model)\(")
+    | table _time host auid exe cmd ppid ppid_exe

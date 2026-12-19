@@ -1,0 +1,134 @@
+title: Inference Cost Harvesting via Resource-Intensive or Agentic Query Patterns
+id: 083ef3ae-50bf-5047-a3e0-8a85b7434157
+status: experimental
+description: >
+  Detects a principal or application generating inference cost far beyond baseline through
+  high query volume, maximal context usage, or agent loops that consume tokens recursively.
+  Cost harvesting is a denial-of-wallet attack that requires no privilege beyond ordinary
+  product access, and agentic loops can generate very large costs from a single request.
+references:
+  - https://atlas.mitre.org/techniques/AML.T0034
+  - https://atlas.mitre.org/techniques/AML.T0029
+author: EMO
+date: 2026-08-08
+modified: 2026-08-30
+tags:
+  - atlas.impact
+  - atlas.aml.t0034
+  - atlas.aml.t0029
+logsource:
+  product: ai_platform
+  service: llm_gateway
+detection:
+  selection:
+    event_type: 'llm.completion'
+  condition: selection
+  timeframe: 1h
+falsepositives:
+  - Legitimate batch workloads
+  - New feature launches increasing usage
+  - Long analytical sessions with large documents
+level: medium
+fields:
+  - principal.user_id
+  - application.app_id
+  - cost.estimated_cost_usd
+  - cost.input_tokens
+metadata:
+  ref: DE-ATL-0026
+  durability: behavioural
+  adversary_profile: [D1, D2]
+  platforms: [LLM gateway, Agent runtime]
+  environment_assumptions:
+    - "Token accounting and cost estimation are recorded per request"
+    - "Agent loop iterations are counted and bounded"
+  mitre:
+    framework: atlas
+    version: "current"
+    tactics:
+      - {id: AML.TA0011, name: Impact}
+    techniques:
+      - {id: AML.T0034, name: "Cost Harvesting"}
+      - {id: AML.T0029, name: "Denial of AI Service"}
+  telemetry:
+    - source: "LLM gateway"
+      identifier: "DS-41 token accounting"
+      default_state: "partial"
+      enabling_config: "docs/04 §8.3"
+      fields_used: [principal, application.app_id, cost.input_tokens, cost.output_tokens, cost.estimated_cost_usd]
+      volume_class: medium
+      retention_required_days: 365
+    - source: "Agent runtime"
+      identifier: "Loop iteration counts per session"
+      default_state: "not-present"
+      enabling_config: "docs/04 §8.2, extended with iteration counting"
+      fields_used: [session_id, iteration_count, tool_invocation_count]
+      volume_class: medium
+      retention_required_days: 180
+  false_positives:
+    - source: "Legitimate batch workloads"
+      frequency: "daily"
+      discriminator: "The principal is a registered batch service account with a documented budget"
+      handling: "Exclude registered batch principals within their documented budget; alert when they exceed it"
+  tuning:
+    permitted:
+      - "Budget-relative thresholds for registered batch principals"
+    forbidden:
+      - "Do not raise thresholds in response to a sustained increase without identifying its cause"
+      - "Do not exclude agent sessions - agentic loops are the highest-cost failure mode"
+  severity_model:
+    base_impact: medium
+    confidence: medium
+    modifiers:
+      - "+2 if hourly cost exceeds the principal's daily baseline"
+      - "+2 if agent loop iterations approach or hit the configured bound"
+      - "+1 if the principal is external or unauthenticated"
+      - "+1 if the pattern recurs after rate limiting is applied"
+  triage:
+    - step: 1
+      question: "Is the principal a registered batch workload within its budget?"
+      data: "Batch principal register and budget"
+      if_yes: "Close; review the budget if the trend continues"
+      if_no: "Continue"
+    - step: 2
+      question: "Is the cost driven by query volume, context size, or agent loop iterations?"
+      data: "Token accounting breakdown and iteration counts"
+      if_yes: "Agent loops - investigate for an injection-induced loop and apply the iteration bound; escalate to PB-0012 if injection is suspected"
+      if_no: "Apply rate limiting to the principal and monitor"
+    - step: 3
+      question: "Does the pattern persist after rate limiting?"
+      data: "Post-limit usage"
+      if_yes: "Treat as deliberate; suspend the principal's access and escalate"
+      if_no: "Record and close"
+  response:
+    playbook: playbooks/PB-0012-ai-system-compromise.md
+    soar_entrypoint: soar.playbooks.ai_impact.handle_cost_harvesting
+    automation_class: contain-auto
+  validation:
+    status: validated
+    atomic_tests: ["ATLAS-IM-001"]
+    independent_implementations: 2
+    notes: >
+      Validated by generating high-volume small requests and by inducing an agent loop that
+      consumed tokens recursively, confirming both cost profiles are detected and that the
+      iteration bound halted the second case.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 90
+    last_reviewed: 2026-08-30
+  expressiveness:
+    sigma_complete: false
+    reason: "Requires cost aggregation compared against a per-principal baseline"
+    authoritative_implementation: conversions.splunk
+conversions:
+  splunk: |
+    index=ai_gateway sourcetype=llm:completion earliest=-1h
+    | stats sum('cost.estimated_cost_usd') AS hourly_cost, sum('cost.input_tokens') AS in_tokens,
+            sum('cost.output_tokens') AS out_tokens, count AS requests
+        by principal.user_id, application.app_id
+    | lookup cost_baseline principal AS principal.user_id OUTPUT daily_baseline_usd
+    | eval ratio=round(hourly_cost/(coalesce(daily_baseline_usd,1)/24),1)
+    | where ratio > 20 AND hourly_cost > 25
+    | lookup registered_batch_principals principal AS principal.user_id OUTPUT registered budget_usd
+    | where isnull(registered) OR hourly_cost > budget_usd
+    | table principal.user_id application.app_id requests in_tokens out_tokens hourly_cost ratio

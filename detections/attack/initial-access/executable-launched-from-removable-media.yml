@@ -1,0 +1,134 @@
+title: Executable or Script Launched From Removable Media
+id: 6a14419b-7f65-5941-8243-6d77126728ab
+status: experimental
+description: >
+  Detects process creation where the image resides on a removable volume, or where a
+  shortcut on removable media invokes an interpreter. Removable media remains a viable
+  initial access path into segmented and air-gapped environments and into estates where
+  device control is incompletely deployed.
+references:
+  - https://attack.mitre.org/techniques/T1091/
+  - https://attack.mitre.org/techniques/T1200/
+author: EMO
+date: 2026-06-24
+modified: 2026-08-30
+tags:
+  - attack.initial-access
+  - attack.lateral-movement
+  - attack.t1091
+  - attack.t1200
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  selection_removable:
+    VolumeType: 'Removable'
+  selection_lnk:
+    CommandLine|contains:
+      - '.lnk'
+    Image|endswith:
+      - '\cmd.exe'
+      - '\powershell.exe'
+      - '\wscript.exe'
+      - '\cscript.exe'
+      - '\rundll32.exe'
+  condition: selection_removable or (selection_lnk and selection_removable)
+falsepositives:
+  - Portable applications deliberately run from USB by engineering staff
+  - Vendor diagnostic and firmware update utilities
+  - Presentation media containing embedded executables
+level: medium
+fields:
+  - Image
+  - CommandLine
+  - User
+  - ComputerName
+  - ParentImage
+metadata:
+  ref: DE-ATK-0011
+  durability: technique
+  adversary_profile: [A, B]
+  platforms: [Windows]
+  environment_assumptions:
+    - "Volume type is resolvable at query time from drive letter mapping or EDR volume metadata"
+    - "Device control policy is deployed in audit mode at minimum"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0001, name: Initial Access}
+      - {id: TA0008, name: Lateral Movement}
+    techniques:
+      - {id: T1091, name: "Replication Through Removable Media"}
+      - {id: T1200, name: "Hardware Additions"}
+  telemetry:
+    - source: "EDR"
+      identifier: "Process creation with volume metadata"
+      default_state: "enabled"
+      enabling_config: "Ensure the EDR reports the source volume type; where it does not, correlate with Windows Kernel-PnP events 400/410 and drive letter assignment"
+      fields_used: [Image, CommandLine, VolumeType, User, ParentImage]
+      volume_class: high
+      retention_required_days: 90
+  false_positives:
+    - source: "Portable engineering tooling"
+      frequency: "weekly in engineering populations"
+      discriminator: "Binary is signed by a recognised vendor and the user is in the engineering group"
+      handling: "Reduce severity for the engineering asset group rather than excluding"
+  tuning:
+    permitted:
+      - "Severity reduction for named engineering asset groups"
+      - "Exclusion of specific vendor diagnostic utilities by signer and hash"
+    forbidden:
+      - "Do not exclude by drive letter; drive letters are assigned dynamically and are not a security boundary"
+      - "Do not exclude all signed binaries - signed portable tooling is routinely abused"
+  severity_model:
+    base_impact: medium
+    confidence: medium
+    modifiers:
+      - "+2 if the host is in a segmented or high-security zone where removable media is prohibited by policy"
+      - "+1 if the executed file is unsigned"
+      - "+1 if the process makes an outbound network connection within 60 seconds"
+  triage:
+    - step: 1
+      question: "Is removable media permitted on this host by policy?"
+      data: "Asset zone classification, device control policy"
+      if_yes: "Continue at normal priority"
+      if_no: "Escalate immediately; a policy-prohibited device is present and functioning"
+    - step: 2
+      question: "Is the executed binary signed by a recognised vendor, and does the user have a business reason?"
+      data: "Signature data, user role, contact the user"
+      if_yes: "Document and close as FP-PortableTooling"
+      if_no: "Collect the binary, escalate to PB-0004, isolate the host if the binary is unknown"
+    - step: 3
+      question: "Has the same media identifier been seen on other hosts?"
+      data: "Device control audit logs by volume serial"
+      if_yes: "Treat as potential propagation; enumerate affected hosts and escalate to PB-0004"
+      if_no: "Complete PB-0004 scoped to the single host"
+  response:
+    playbook: playbooks/PB-0004-endpoint-malware-execution.md
+    soar_entrypoint: soar.playbooks.initial_access.handle_removable_media_execution
+    automation_class: enrich
+  validation:
+    status: validated
+    atomic_tests: ["CUSTOM-IA-005"]
+    independent_implementations: 2
+    notes: >
+      Validated by executing a benign binary directly from a USB volume and by invoking a
+      shortcut on the same volume that launched an interpreter, confirming both paths.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 180
+    last_reviewed: 2026-08-30
+conversions:
+  sentinel_kql: |
+    DeviceProcessEvents
+    | where FolderPath matches regex @"^[D-Z]:\\"
+    | join kind=inner (
+        DeviceEvents
+        | where ActionType == "UsbDriveMounted"
+        | project DeviceName, DriveLetter = tostring(parse_json(AdditionalFields).DriveLetter),
+                  MountTime = Timestamp
+      ) on DeviceName
+    | where tostring(split(FolderPath, ":")[0]) == replace_string(DriveLetter, ":", "")
+    | where Timestamp between (MountTime .. MountTime + 12h)
+    | project Timestamp, DeviceName, AccountName, FolderPath, ProcessCommandLine

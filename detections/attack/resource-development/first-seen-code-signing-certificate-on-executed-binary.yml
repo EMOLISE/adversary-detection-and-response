@@ -1,0 +1,148 @@
+title: Execution of a Binary Signed by a Code-Signing Certificate Never Previously Observed in the Estate
+id: c1bd72e5-5a22-516a-a248-91ac7c8dec83
+status: experimental
+description: >
+  Detects execution of a signed binary whose signing certificate subject has never been
+  observed in the estate before, where the binary executes from a user-writable location.
+  Adversaries obtain or steal code-signing certificates to defeat controls and analyst
+  intuition that treat "signed" as "trusted"; the first appearance of an unknown signer is
+  the point at which that assumption should be tested rather than accepted.
+references:
+  - https://attack.mitre.org/techniques/T1588/003/
+  - https://attack.mitre.org/techniques/T1587/002/
+author: EMO
+date: 2026-06-18
+modified: 2026-08-30
+tags:
+  - attack.resource-development
+  - attack.t1588.003
+  - attack.t1587.002
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  selection:
+    Signed: 'true'
+  user_writable:
+    Image|startswith:
+      - 'C:\Users\'
+      - 'C:\ProgramData\'
+      - 'C:\Windows\Temp\'
+      - 'C:\Temp\'
+      - 'C:\PerfLogs\'
+  condition: selection and user_writable
+falsepositives:
+  - Newly onboarded commercial software installed to a user profile (Teams, Zoom, browser updaters)
+  - Developer-signed internal tooling
+  - Software distributed by a newly engaged vendor
+level: medium
+fields:
+  - Image
+  - Signature
+  - SignatureStatus
+  - Hashes
+  - User
+  - ParentImage
+metadata:
+  ref: DE-ATK-0004
+  durability: behavioural
+  adversary_profile: [A, B]
+  platforms: [Windows]
+  environment_assumptions:
+    - "Sysmon Event ID 1 with signature verification enabled, or EDR telemetry exposing signer subject"
+    - "A signer-frequency baseline covering at least 30 days is maintained"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0042, name: Resource Development}
+    techniques:
+      - {id: T1588.003, name: "Obtain Capabilities: Code Signing Certificates"}
+      - {id: T1587.002, name: "Develop Capabilities: Code Signing Certificates"}
+  telemetry:
+    - source: "Sysmon"
+      identifier: "Event ID 1 (ProcessCreate) with Signature and SignatureStatus"
+      default_state: "not-installed"
+      enabling_config: "Sysmon config must not exclude signature checking; see docs/04 §3.2"
+      fields_used: [Image, Signature, SignatureStatus, Hashes, User, ParentImage, OriginalFileName]
+      volume_class: high
+      retention_required_days: 90
+  false_positives:
+    - source: "Per-user installed commercial software"
+      frequency: "weekly"
+      discriminator: "Signer is a recognised software vendor and the binary reaches a substantial install base within days"
+      handling: "Alert on first observation only; auto-close if the signer reaches more than 20 distinct hosts within 7 days without other alerts"
+    - source: "Internally developed and signed tooling"
+      frequency: "monthly"
+      discriminator: "Signer subject matches the organisation's own certificate subject"
+      handling: "Exclude the organisation's own signer subjects, held as data"
+  tuning:
+    permitted:
+      - "Exclude the organisation's own code-signing certificate subjects"
+      - "Auto-close first-seen alerts for signers that reach broad deployment without corroborating alerts"
+    forbidden:
+      - "Do not exclude a signer merely because the signature is valid; certificate theft and fraudulent issuance both produce valid signatures"
+      - "Do not exclude all binaries under C:\\Users - that is where this technique lands by design"
+  severity_model:
+    base_impact: medium
+    confidence: low
+    modifiers:
+      - "+1 if the certificate was issued within the last 90 days"
+      - "+1 if the parent process is a browser, mail client, or archive utility"
+      - "+1 if the binary makes an outbound connection within 60 seconds"
+      - "+2 if the signer subject is lexically similar to a well-known vendor but not identical"
+  triage:
+    - step: 1
+      question: "Is the signer subject a recognisable software vendor, and does the binary name match that vendor's product line?"
+      data: "Signature field, vendor product documentation"
+      if_yes: "Continue with reduced urgency"
+      if_no: "Raise urgency; a mismatch between signer and product is a strong signal"
+    - step: 2
+      question: "What was the parent process, and how did the binary arrive on the host?"
+      data: "Sysmon EID 1 parent chain, EID 11 file create for the image path"
+      if_yes: "Delivered by a browser, mail client, or archive extraction - escalate to PB-0004"
+      if_no: "Delivered by a management agent - verify against the deployment record and close"
+    - step: 3
+      question: "How many other hosts have executed a binary with this signer in the last 7 days?"
+      data: "Signer frequency baseline"
+      if_yes: "Broad and growing without other alerts - likely a new legitimate product; document the signer"
+      if_no: "One or two hosts - collect the binary, submit for analysis, escalate to PB-0004"
+  response:
+    playbook: playbooks/PB-0004-endpoint-malware-execution.md
+    soar_entrypoint: soar.playbooks.resource_development.handle_unknown_signer
+    automation_class: enrich
+  validation:
+    status: validated
+    atomic_tests: ["CUSTOM-RD-002"]
+    independent_implementations: 2
+    notes: >
+      Validated with two self-signed and one lab-CA-signed binary executed from a user
+      profile path, confirming the rule keys on signer novelty rather than on signature
+      validity, and that a valid signature does not suppress the alert.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 180
+    last_reviewed: 2026-08-30
+  expressiveness:
+    sigma_complete: false
+    reason: "Requires a first-seen comparison against a maintained signer baseline"
+    authoritative_implementation: conversions.splunk
+conversions:
+  splunk: |
+    index=sysmon EventCode=1 Signed=true
+    | where match(Image, "(?i)^C:\\\\(Users|ProgramData|Windows\\\\Temp|Temp|PerfLogs)\\\\")
+    | lookup signer_baseline signer AS Signature OUTPUT first_seen host_count
+    | where isnull(first_seen) OR host_count < 3
+    | lookup own_signers subject AS Signature OUTPUT owned
+    | where isnull(owned)
+    | table _time host User Image Signature SignatureStatus Hashes ParentImage
+  sentinel_kql: |
+    let baseline = DeviceProcessEvents
+      | where TimeGenerated between (ago(60d) .. ago(1d))
+      | summarize Hosts = dcount(DeviceName) by Signer;
+    DeviceProcessEvents
+    | where TimeGenerated > ago(1d)
+    | where FolderPath matches regex @"(?i)^C:\\(Users|ProgramData|Windows\\Temp|Temp|PerfLogs)\\"
+    | where isnotempty(Signer)
+    | join kind=leftouter baseline on Signer
+    | where isempty(Hosts) or Hosts < 3

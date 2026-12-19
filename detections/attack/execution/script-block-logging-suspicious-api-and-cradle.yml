@@ -1,0 +1,136 @@
+title: PowerShell Script Block Containing Memory-Manipulation APIs or Download Cradles
+id: 0b271d10-a854-5182-8f28-96c5e14fe605
+status: experimental
+description: >
+  Detects deobfuscated PowerShell script block content referencing memory-manipulation
+  APIs, reflective loading, or download cradles. Script Block Logging records the script
+  after PowerShell has decoded it, so this rule sees through the encoding and concatenation
+  that defeat command-line matching.
+references:
+  - https://attack.mitre.org/techniques/T1059/001/
+  - https://attack.mitre.org/techniques/T1620/
+author: EMO
+date: 2026-06-25
+modified: 2026-08-30
+tags:
+  - attack.execution
+  - attack.stealth
+  - attack.t1059.001
+  - attack.t1620
+logsource:
+  product: windows
+  service: powershell
+  definition: 'Script Block Logging (EventID 4104) must be enabled'
+detection:
+  selection_api:
+    ScriptBlockText|contains:
+      - 'VirtualAlloc'
+      - 'VirtualProtect'
+      - 'WriteProcessMemory'
+      - 'CreateRemoteThread'
+      - 'NtCreateThreadEx'
+      - 'QueueUserAPC'
+      - 'SetWindowsHookEx'
+      - 'GetDelegateForFunctionPointer'
+      - 'Reflection.Assembly]::Load'
+      - 'DefineDynamicAssembly'
+      - 'GetProcAddress'
+      - 'AmsiScanBuffer'
+  selection_cradle:
+    ScriptBlockText|contains:
+      - 'Net.WebClient).DownloadString'
+      - 'IEX (New-Object'
+      - 'Invoke-Expression (New-Object'
+      - '[Convert]::FromBase64String'
+      - 'Start-BitsTransfer -Source http'
+  condition: selection_api or selection_cradle
+falsepositives:
+  - Security tooling and instrumentation scripts using reflection
+  - Developer scripts performing interop
+  - Vendor management scripts using BITS
+level: high
+fields:
+  - ScriptBlockText
+  - ComputerName
+  - UserId
+  - Path
+metadata:
+  ref: DE-ATK-0013
+  durability: technique
+  adversary_profile: [A, B]
+  platforms: [Windows]
+  environment_assumptions:
+    - "Script Block Logging is enabled estate-wide; PowerShell v2 engine is removed"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0002, name: Execution}
+      - {id: TA0005, name: Stealth}
+    techniques:
+      - {id: T1059.001, name: "Command and Scripting Interpreter: PowerShell"}
+      - {id: T1620, name: "Reflective Code Loading"}
+  telemetry:
+    - source: "Windows PowerShell operational log"
+      identifier: "EventID 4104 (Script Block Logging)"
+      default_state: "disabled"
+      enabling_config: "GPO: Windows Components > Windows PowerShell > Turn on PowerShell Script Block Logging = Enabled; leave invocation start/stop unchecked (docs/04 §3.3)"
+      fields_used: [ScriptBlockText, ComputerName, UserId, ScriptBlockId, MessageNumber]
+      volume_class: high
+      retention_required_days: 90
+  false_positives:
+    - source: "Security and monitoring tooling using reflection"
+      frequency: "continuous on instrumented hosts"
+      discriminator: "Script path resolves to a vendor installation directory and the script block is identical across many hosts"
+      handling: "Exclude by ScriptBlockId hash after reviewing the script once"
+    - source: "Developer interop scripts"
+      frequency: "weekly in engineering"
+      discriminator: "Host is in the developer asset group; script is present in a source repository"
+      handling: "Reduce severity for the developer asset group; do not exclude"
+  tuning:
+    permitted:
+      - "Exclusion of reviewed script block hashes"
+      - "Severity reduction scoped to the developer asset group"
+    forbidden:
+      - "Do not exclude AmsiScanBuffer references under any circumstances - AMSI tampering has no legitimate analogue"
+      - "Do not exclude by user or by host without a reviewed script hash"
+  obfuscation_resistance: strong
+  severity_model:
+    base_impact: high
+    confidence: high
+    modifiers:
+      - "+2 if AMSI or ETW tampering constructs are present"
+      - "+1 if the script block is fragmented across many MessageNumber parts, indicating a large payload"
+      - "-1 if the script path resolves to an attested vendor directory"
+  triage:
+    - step: 1
+      question: "Reassemble the full script block. Does it perform injection, credential access, or AMSI/ETW tampering?"
+      data: "All 4104 events sharing the ScriptBlockId, ordered by MessageNumber"
+      if_yes: "Escalate to PB-0004 and isolate; treat as confirmed offensive tooling"
+      if_no: "Continue"
+    - step: 2
+      question: "Does the script originate from an attested vendor or repository path?"
+      data: "Path field, software inventory, source control"
+      if_yes: "Review once, record the hash exclusion, close"
+      if_no: "Escalate to Tier 2 with the reassembled script"
+  response:
+    playbook: playbooks/PB-0004-endpoint-malware-execution.md
+    soar_entrypoint: soar.playbooks.execution.handle_suspicious_script_block
+    automation_class: contain-with-approval
+  validation:
+    status: validated
+    atomic_tests: ["T1059.001-4", "T1620-1"]
+    independent_implementations: 2
+    notes: >
+      Validated with a reflective loader and an in-memory download cradle, each executed
+      once in clear text and once with string concatenation obfuscation, confirming the
+      rule matches the deobfuscated content in both cases.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 180
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=wineventlog source="*PowerShell/Operational" EventCode=4104
+    | search ScriptBlockText IN ("*VirtualAlloc*","*WriteProcessMemory*","*CreateRemoteThread*","*NtCreateThreadEx*","*Reflection.Assembly]::Load*","*GetDelegateForFunctionPointer*","*AmsiScanBuffer*","*DownloadString*","*FromBase64String*")
+    | table _time host UserId Path ScriptBlockId MessageNumber ScriptBlockText

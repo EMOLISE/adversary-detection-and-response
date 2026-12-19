@@ -1,0 +1,148 @@
+title: Linux Interactive Shell With Redirected Network File Descriptor
+id: 07649c5b-b3db-5f2a-b0be-eb2a3527db21
+status: experimental
+description: >
+  Detects the reverse shell pattern on Linux - a shell process whose standard input,
+  output, or error is bound to a network socket, or an interpreter invoked with an inline
+  socket-connect and shell-exec construct. The file descriptor relationship is an invariant
+  of interactive reverse shells regardless of the language used to establish them.
+references:
+  - https://attack.mitre.org/techniques/T1059/004/
+  - https://attack.mitre.org/techniques/T1071/001/
+author: EMO
+date: 2026-06-27
+modified: 2026-08-30
+tags:
+  - attack.execution
+  - attack.command-and-control
+  - attack.t1059.004
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  selection_inline:
+    CommandLine|contains:
+      - '/dev/tcp/'
+      - '/dev/udp/'
+      - 'socket.socket'
+      - 'sh -i >&'
+      - 'bash -i >&'
+      - 'nc -e'
+      - 'ncat -e'
+      - 'mkfifo /tmp'
+      - 'socat exec'
+      - "pty.spawn"
+  selection_interpreter:
+    Image|endswith:
+      - '/bash'
+      - '/sh'
+      - '/dash'
+      - '/zsh'
+      - '/python3'
+      - '/perl'
+      - '/ruby'
+  condition: selection_interpreter and selection_inline
+falsepositives:
+  - Administrative scripts using /dev/tcp for connectivity checks
+  - Automation frameworks establishing tunnels intentionally
+  - Container health checks implemented as inline socket tests
+level: high
+fields:
+  - Image
+  - CommandLine
+  - User
+  - ParentImage
+  - Hostname
+metadata:
+  ref: DE-ATK-0016
+  durability: behavioural
+  adversary_profile: [A, B]
+  platforms: [Linux]
+  environment_assumptions:
+    - "auditd execve auditing is enabled, or an eBPF sensor reports process arguments"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0002, name: Execution}
+      - {id: TA0011, name: Command and Control}
+    techniques:
+      - {id: T1059.004, name: "Command and Scripting Interpreter: Unix Shell"}
+  telemetry:
+    - source: "auditd"
+      identifier: "execve records with full argument capture"
+      default_state: "partial"
+      enabling_config: "docs/04 §4.1 - the proc_exec rules; note argument truncation at 8KB"
+      fields_used: [exe, argv, uid, auid, ppid, comm]
+      volume_class: high
+      retention_required_days: 90
+    - source: "eBPF sensor"
+      identifier: "Process exec with argv and socket events"
+      default_state: "not-installed"
+      enabling_config: "Deploy Falco or Tetragon per docs/04 §4.2 where auditd volume is prohibitive"
+      fields_used: [exe, args, fd_type, connection]
+      volume_class: high
+      retention_required_days: 90
+  false_positives:
+    - source: "Connectivity checks using /dev/tcp"
+      frequency: "daily on monitoring hosts"
+      discriminator: "The redirection is a simple open-and-close test with no interactive shell flag"
+      handling: "Require an interactive shell indicator alongside the socket construct"
+    - source: "Deliberate automation tunnels"
+      frequency: "occasional"
+      discriminator: "Parent is an attested automation agent and the destination is an internal management address"
+      handling: "Exclude by parent binary path plus destination network"
+  tuning:
+    permitted:
+      - "Exclusion by parent binary path plus destination network for attested automation"
+    forbidden:
+      - "Do not exclude /dev/tcp generally - it is the most common bash reverse shell primitive"
+      - "Do not exclude on the basis of the user being a service account; web and application service accounts are where this lands"
+  severity_model:
+    base_impact: high
+    confidence: high
+    modifiers:
+      - "+2 if the parent process is a web server, application server, or database process"
+      - "+1 if the destination address is external"
+      - "+1 if the host is internet-facing"
+  triage:
+    - step: 1
+      question: "What is the parent process and under which account did the shell run?"
+      data: "auditd ppid chain, uid/auid"
+      if_yes: "Web or application server parent - treat as post-exploitation, escalate to PB-0005 and isolate"
+      if_no: "Continue"
+    - step: 2
+      question: "What is the destination address, and is it external?"
+      data: "Socket telemetry or the command line argument"
+      if_yes: "External destination - escalate to P1, block the destination, isolate the host"
+      if_no: "Internal destination - verify against automation records; if unmatched, escalate to PB-0006"
+    - step: 3
+      question: "What commands were executed within the resulting shell session?"
+      data: "Subsequent execve records with the same session ID"
+      if_yes: "Scope the intrusion from the executed commands and continue the playbook"
+      if_no: "Preserve the host for forensics and escalate to Tier 3"
+  response:
+    playbook: playbooks/PB-0005-web-application-compromise.md
+    soar_entrypoint: soar.playbooks.execution.handle_reverse_shell
+    automation_class: contain-with-approval
+  validation:
+    status: validated
+    atomic_tests: ["T1059.004-1", "CUSTOM-EX-001"]
+    independent_implementations: 3
+    notes: >
+      Validated with a bash /dev/tcp reverse shell, a Python socket-and-pty reverse shell,
+      and a socat exec shell, all producing the alert without rule modification.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 180
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=linux sourcetype=linux:audit type=EXECVE
+    | eval cmd=mvjoin(argv," ")
+    | where match(cmd,"(?i)(/dev/(tcp|udp)/|sh\s+-i\s+>&|nc\s+-e|ncat\s+-e|socat\s+exec|pty\.spawn|mkfifo\s+/tmp)")
+    | table _time host auid uid exe cmd ppid
+  elastic: |
+    process where event.type == "start" and
+      process.name in ("bash","sh","dash","zsh","python3","perl","ruby") and
+      process.command_line : ("*/dev/tcp/*","*/dev/udp/*","*sh -i >&*","*nc -e*","*socat exec*","*pty.spawn*")

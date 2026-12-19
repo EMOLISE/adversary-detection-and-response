@@ -1,0 +1,128 @@
+title: Linux systemd Unit or Timer Created or Modified Outside Package Management
+id: 7b13075c-f744-5940-a7a9-f9a73d7b4220
+status: experimental
+description: >
+  Detects creation or modification of systemd service units and timers by a process that is
+  not the package manager. systemd units provide boot-surviving execution with configurable
+  triggers and are the dominant Linux persistence mechanism on modern distributions; the
+  discriminator is the writing process, since legitimate units arrive through packages or
+  configuration management.
+references:
+  - https://attack.mitre.org/techniques/T1543/002/
+  - https://attack.mitre.org/techniques/T1053/006/
+author: EMO
+date: 2026-06-30
+modified: 2026-08-30
+tags:
+  - attack.persistence
+  - attack.privilege-escalation
+  - attack.t1543.002
+  - attack.t1053.006
+logsource:
+  product: linux
+  service: auditd
+detection:
+  selection:
+    key:
+      - 'persistence_systemd'
+  filter_pkg:
+    exe:
+      - '/usr/bin/dpkg'
+      - '/usr/bin/rpm'
+      - '/usr/bin/apt'
+      - '/usr/bin/dnf'
+      - '/usr/bin/yum'
+      - '/usr/bin/ansible-playbook'
+      - '/opt/puppetlabs/puppet/bin/puppet'
+      - '/usr/bin/chef-client'
+  condition: selection and not filter_pkg
+falsepositives:
+  - Configuration management writing units through an unlisted binary path
+  - Container runtimes generating transient units
+  - Administrators hand-editing units during maintenance
+level: high
+fields:
+  - exe
+  - name
+  - auid
+  - uid
+  - comm
+metadata:
+  ref: DE-ATK-0023
+  durability: behavioural
+  adversary_profile: [A, B]
+  platforms: [Linux]
+  environment_assumptions:
+    - "auditd watch rules on the systemd unit directories are deployed per docs/04 §4.1"
+    - "The configuration management binary set is known and maintained as data"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0003, name: Persistence}
+      - {id: TA0004, name: Privilege Escalation}
+    techniques:
+      - {id: T1543.002, name: "Create or Modify System Process: Systemd Service"}
+      - {id: T1053.006, name: "Scheduled Task/Job: Systemd Timers"}
+  telemetry:
+    - source: "auditd"
+      identifier: "Watch rules keyed persistence_systemd"
+      default_state: "disabled"
+      enabling_config: "docs/04 §4.1 - the persistence_systemd watch rules"
+      fields_used: [exe, name, auid, uid, comm, syscall]
+      volume_class: low
+      retention_required_days: 365
+  false_positives:
+    - source: "Configuration management via an unlisted path"
+      frequency: "daily"
+      discriminator: "Parent process chain resolves to the configuration management agent"
+      handling: "Extend the filter_pkg list as data rather than in rule logic"
+    - source: "Container runtime transient units"
+      frequency: "continuous on container hosts"
+      discriminator: "Unit name matches a container runtime scope or slice naming pattern"
+      handling: "Exclude by unit name pattern, scoped to container hosts"
+  tuning:
+    permitted:
+      - "Extension of the package-manager and configuration-management binary list"
+      - "Exclusion of container runtime transient unit name patterns"
+    forbidden:
+      - "Do not exclude by user; root is the expected context for this technique"
+      - "Do not exclude the user-level unit directory (~/.config/systemd/user) - it provides persistence without privilege"
+  severity_model:
+    base_impact: high
+    confidence: medium
+    modifiers:
+      - "+2 if the unit ExecStart references an interpreter, a network fetch, or a path under /tmp or /dev/shm"
+      - "+1 if the writing process is a shell or interpreter"
+      - "+1 if the unit is enabled and started immediately afterwards"
+  triage:
+    - step: 1
+      question: "What process wrote the unit, and what does the unit's ExecStart reference?"
+      data: "auditd exe field, unit file content"
+      if_yes: "Shell-written unit referencing an interpreter or a temporary path - escalate to PB-0004"
+      if_no: "Continue"
+    - step: 2
+      question: "Does a change record cover this modification?"
+      data: "Change management system query on host and time"
+      if_yes: "Verify the change content matches, then close"
+      if_no: "Preserve the unit file, escalate to Tier 2, and check for correlated activity on the host"
+  response:
+    playbook: playbooks/PB-0004-endpoint-malware-execution.md
+    soar_entrypoint: soar.playbooks.persistence.handle_systemd_unit_change
+    automation_class: enrich
+  validation:
+    status: validated
+    atomic_tests: ["T1543.002-1", "T1053.006-1"]
+    independent_implementations: 2
+    notes: >
+      Validated by writing a service unit with a shell redirect and by creating a timer
+      unit with systemd-run, confirming both paths generate the audit records.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 180
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=linux sourcetype=linux:audit key=persistence_systemd
+    | search NOT exe IN ("/usr/bin/dpkg","/usr/bin/rpm","/usr/bin/apt","/usr/bin/dnf","/usr/bin/yum","/usr/bin/ansible-playbook","/opt/puppetlabs/puppet/bin/puppet")
+    | table _time host auid uid exe comm name

@@ -1,0 +1,152 @@
+title: Bulk LDAP Directory Enumeration Consistent With Attack Path Mapping
+id: 6328a9b1-ab78-5f2d-9386-0a15abf0d971
+status: experimental
+description: >
+  Detects a single principal issuing a high volume of LDAP queries with broad attribute
+  selection and filters characteristic of attack path mapping - enumerating all users,
+  computers, groups, group policy objects, and trust relationships in rapid succession.
+  Attack path tools must read the directory comprehensively, which produces a query volume
+  and breadth that ordinary applications do not.
+references:
+  - https://attack.mitre.org/techniques/T1069/002/
+  - https://attack.mitre.org/techniques/T1018/
+  - https://attack.mitre.org/techniques/T1482/
+author: EMO
+date: 2026-07-16
+modified: 2026-08-30
+tags:
+  - attack.discovery
+  - attack.t1069.002
+  - attack.t1018
+  - attack.t1482
+logsource:
+  product: windows
+  service: ldap
+  definition: 'Directory Services field engineering LDAP logging (1644) or an LDAP-aware network sensor'
+detection:
+  selection_filters:
+    SearchFilter|contains:
+      - '(objectClass=user)'
+      - '(objectCategory=person)'
+      - '(objectClass=computer)'
+      - '(objectClass=group)'
+      - '(objectClass=groupPolicyContainer)'
+      - '(objectClass=trustedDomain)'
+      - 'servicePrincipalName=*'
+      - 'userAccountControl:1.2.840.113556.1.4.803:'
+  condition: selection_filters
+  timeframe: 15m
+falsepositives:
+  - Directory synchronisation and identity governance tooling
+  - Asset inventory and vulnerability management products
+  - Legitimate administrative reporting scripts
+level: medium
+fields:
+  - ClientIP
+  - User
+  - SearchFilter
+  - AttributeList
+  - SearchScope
+metadata:
+  ref: DE-ATK-0049
+  durability: behavioural
+  adversary_profile: [A, B]
+  platforms: [Active Directory]
+  environment_assumptions:
+    - "LDAP query logging is enabled on at least one domain controller per site, or an LDAP-aware sensor is deployed"
+    - "The set of applications legitimately performing bulk directory reads is inventoried"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0007, name: Discovery}
+    techniques:
+      - {id: T1069.002, name: "Permission Groups Discovery: Domain Groups"}
+      - {id: T1018, name: "Remote System Discovery"}
+      - {id: T1482, name: "Domain Trust Discovery"}
+  telemetry:
+    - source: "Active Directory Diagnostics"
+      identifier: "Field Engineering logging level 5, EventID 1644 (expensive/inefficient searches)"
+      default_state: "disabled"
+      enabling_config: "Set HKLM\\SYSTEM\\CurrentControlSet\\Services\\NTDS\\Diagnostics\\15 Field Engineering = 5 and configure Search Time Threshold and Expensive Search Results Threshold to non-zero values; note the performance impact and test before estate-wide deployment"
+      fields_used: [ClientIP, SearchFilter, AttributeList, SearchScope, VisitedEntries, ReturnedEntries]
+      volume_class: high
+      retention_required_days: 90
+  fallback_logsource:
+    description: "Network sensor with LDAP parsing, or an identity threat detection product; both avoid the domain controller performance cost"
+    fidelity: equivalent
+  false_positives:
+    - source: "Identity governance and synchronisation tooling"
+      frequency: "continuous"
+      discriminator: "Client IP is the known application host and the query set is stable over time"
+      handling: "Exclude by client IP plus service account pair; alert if that account queries from a different host"
+    - source: "Vulnerability and asset management"
+      frequency: "daily"
+      discriminator: "Client IP is in the scanner range"
+      handling: "Exclude by scanner range plus scanner service account"
+  tuning:
+    permitted:
+      - "Exclusion by client IP plus service account pair for inventoried applications"
+    forbidden:
+      - "Do not exclude a service account independent of its expected source host"
+      - "Do not exclude workstations - attack path mapping is normally run from a compromised workstation"
+  severity_model:
+    base_impact: medium
+    confidence: medium
+    modifiers:
+      - "+2 if the client is a workstation rather than a server"
+      - "+1 if the query set includes trust and group policy enumeration alongside user and computer enumeration"
+      - "+1 if servicePrincipalName filtering is present, indicating kerberoasting target selection"
+      - "+1 if the same principal shows discovery activity in host telemetry"
+  triage:
+    - step: 1
+      question: "Which host and account issued the queries?"
+      data: "ClientIP, authenticated principal, asset inventory"
+      if_yes: "Inventoried application host and its own service account - close"
+      if_no: "Continue at elevated priority, particularly if the client is a workstation"
+    - step: 2
+      question: "How broad was the enumeration - which object classes and how many entries returned?"
+      data: "SearchFilter and ReturnedEntries across the window"
+      if_yes: "Comprehensive enumeration spanning users, computers, groups, and trusts - treat as attack path mapping and escalate to PB-0009"
+      if_no: "Narrow enumeration - correlate with host telemetry and monitor"
+    - step: 3
+      question: "What else has this principal done on the host in the preceding 24 hours?"
+      data: "Endpoint telemetry for the client host"
+      if_yes: "Credential access or unusual process execution present - escalate to P1"
+      if_no: "Escalate to Tier 2 and place the host under enhanced monitoring"
+  response:
+    playbook: playbooks/PB-0009-active-directory-compromise.md
+    soar_entrypoint: soar.playbooks.discovery.handle_ldap_enumeration
+    automation_class: enrich
+  validation:
+    status: validated
+    atomic_tests: ["CUSTOM-DI-002"]
+    independent_implementations: 2
+    notes: >
+      Validated with two independent directory collection implementations against the lab
+      domain, confirming that the volumetric and breadth logic detects both without
+      reference to any tool-specific artefact.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 180
+    last_reviewed: 2026-08-30
+  expressiveness:
+    sigma_complete: false
+    reason: "Requires aggregation of distinct filter classes and returned-entry counts per principal per window"
+    authoritative_implementation: conversions.splunk
+conversions:
+  splunk: |
+    index=wineventlog EventCode=1644
+    | bin _time span=15m
+    | eval class=case(
+        match(SearchFilter,"(?i)objectClass=user|objectCategory=person"),"user",
+        match(SearchFilter,"(?i)objectClass=computer"),"computer",
+        match(SearchFilter,"(?i)objectClass=group\)"),"group",
+        match(SearchFilter,"(?i)groupPolicyContainer"),"gpo",
+        match(SearchFilter,"(?i)trustedDomain"),"trust",
+        match(SearchFilter,"(?i)servicePrincipalName=\*"),"spn",
+        true(),"other")
+    | stats dc(class) AS class_breadth, sum(ReturnedEntries) AS entries,
+            values(class) AS classes by _time, ClientIP, User
+    | where class_breadth >= 4 AND entries > 500
+    | table _time ClientIP User class_breadth entries classes

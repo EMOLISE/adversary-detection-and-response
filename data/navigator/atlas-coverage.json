@@ -1,0 +1,951 @@
+{
+  "name": "Detection Portfolio Coverage \u2014 ATLAS",
+  "versions": {
+    "attack": "current",
+    "navigator": "5.1.0",
+    "layer": "4.5"
+  },
+  "domain": "atlas",
+  "description": "Coverage generated from rule metadata by tools/coverage_matrix.py. Score combines rule count, durability, validation rigour and telemetry readiness; see the docstring in that file for the weighting.",
+  "filters": {
+    "platforms": [
+      "AWS",
+      "Active Directory",
+      "Agent runtime",
+      "Azure",
+      "Container",
+      "Entra ID",
+      "Exchange",
+      "File shares",
+      "GCP",
+      "GitHub",
+      "Kubernetes",
+      "LLM gateway",
+      "Linux",
+      "M365",
+      "MLOps",
+      "Model serving",
+      "Network",
+      "Okta",
+      "RAG pipeline",
+      "VPN",
+      "Windows",
+      "macOS"
+    ]
+  },
+  "sorting": 0,
+  "layout": {
+    "layout": "side",
+    "showID": true,
+    "showName": true
+  },
+  "hideDisabled": false,
+  "techniques": [
+    {
+      "techniqueID": "AML.T0002",
+      "score": 65,
+      "color": "",
+      "comment": "DE-ATL-0029: Model or Dataset Retrieved From an Unapproved Public Hub Into the Build or Training Environment\ntelemetry: Egress proxy (enabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "AML.T0003",
+      "score": 40,
+      "color": "",
+      "comment": "DE-ATL-0028: Systematic Mapping of Retrieval Corpus Contents via Crafted Queries\ntelemetry: Retrieval service (not-present)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "logic-reviewed"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "AML.T0005",
+      "score": 70,
+      "color": "",
+      "comment": "DE-ATL-0007: Model Extraction - Systematic High-Volume Querying With Boundary-Probing Distribution\nDE-ATL-0025: Query-and-Response Harvesting Consistent With Proxy Model Training\ntelemetry: LLM gateway (not-present), LLM gateway / model serving (not-present)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "2"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "logic-reviewed, validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "AML.T0010.001",
+      "score": 65,
+      "color": "",
+      "comment": "DE-ATL-0014: Model Loaded From an Unsafe Serialisation Format Capable of Code Execution\ntelemetry: auditd / EDR (partial)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "AML.T0010.003",
+      "score": 65,
+      "color": "",
+      "comment": "DE-ATL-0013: Model Artefact Promoted to Production Without Signature Verification or Security Scan\ntelemetry: Model registry (partial)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "AML.T0011.000",
+      "score": 65,
+      "color": "",
+      "comment": "DE-ATL-0014: Model Loaded From an Unsafe Serialisation Format Capable of Code Execution\ntelemetry: auditd / EDR (partial)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "AML.T0011.001",
+      "score": 55,
+      "color": "",
+      "comment": "DE-ATL-0015: Installation of a Package Matching a Model-Suggested Name Not Present in the Dependency Manifest\ntelemetry: Endpoint process telemetry (partial), LLM gateway (not-present)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "AML.T0012",
+      "score": 55,
+      "color": "",
+      "comment": "DE-ATL-0011: Inference API Access From an Unregistered Application Principal or Network\ntelemetry: LLM gateway (not-present)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "AML.T0013",
+      "score": 35,
+      "color": "",
+      "comment": "DE-ATL-0023: Systematic Probing for System Prompt Content and Model Identity\ntelemetry: LLM gateway (not-present)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "technique"
+        },
+        {
+          "name": "validation",
+          "value": "logic-reviewed"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "AML.T0014",
+      "score": 35,
+      "color": "",
+      "comment": "DE-ATL-0023: Systematic Probing for System Prompt Content and Model Identity\ntelemetry: LLM gateway (not-present)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "technique"
+        },
+        {
+          "name": "validation",
+          "value": "logic-reviewed"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "AML.T0018",
+      "score": 50,
+      "color": "",
+      "comment": "DE-ATL-0016: Retrieval Corpus Content Indexed Containing Model-Directed Instruction Text\ntelemetry: Retrieval indexer (not-present)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "technique"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "AML.T0019",
+      "score": 65,
+      "color": "",
+      "comment": "DE-ATL-0029: Model or Dataset Retrieved From an Unapproved Public Hub Into the Build or Training Environment\ntelemetry: Egress proxy (enabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "AML.T0020",
+      "score": 65,
+      "color": "",
+      "comment": "DE-ATL-0030: Anomalous Contribution Pattern to a Training Dataset Version\ntelemetry: Training pipeline (partial)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "AML.T0024.002",
+      "score": 55,
+      "color": "",
+      "comment": "DE-ATL-0007: Model Extraction - Systematic High-Volume Querying With Boundary-Probing Distribution\ntelemetry: LLM gateway / model serving (not-present)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "AML.T0025",
+      "score": 55,
+      "color": "",
+      "comment": "DE-ATL-0005: Agent-Initiated Outbound Request to a Destination First Observed in Retrieved Content\ntelemetry: Agent runtime (not-present), Egress proxy (enabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "AML.T0029",
+      "score": 75,
+      "color": "",
+      "comment": "DE-ATL-0026: Inference Cost Harvesting via Resource-Intensive or Agentic Query Patterns\nDE-ATL-0027: Model Serving Degradation Consistent With Chaff Injection or Context Flooding\ntelemetry: Agent runtime (not-present), LLM gateway (partial), Model serving platform (partial)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "2"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "AML.T0034",
+      "score": 55,
+      "color": "",
+      "comment": "DE-ATL-0026: Inference Cost Harvesting via Resource-Intensive or Agentic Query Patterns\ntelemetry: Agent runtime (not-present), LLM gateway (partial)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "AML.T0035",
+      "score": 80,
+      "color": "",
+      "comment": "DE-ATL-0012: Model Weights or Artefacts Downloaded From the Registry by an Unexpected Principal\nDE-ATL-0024: Bulk Collection of Model Artefacts, Datasets, and Notebooks From AI Workspaces\ntelemetry: AI workspace platform (partial), Model registry (partial)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "2"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "logic-reviewed, validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "AML.T0037",
+      "score": 50,
+      "color": "",
+      "comment": "DE-ATL-0024: Bulk Collection of Model Artefacts, Datasets, and Notebooks From AI Workspaces\ntelemetry: AI workspace platform (partial)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "logic-reviewed"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "AML.T0040",
+      "score": 70,
+      "color": "",
+      "comment": "DE-ATL-0010: LLM Gateway Bypass Detected by Provider Usage Reconciliation Discrepancy\nDE-ATL-0011: Inference API Access From an Unregistered Application Principal or Network\ntelemetry: LLM gateway (not-present), Model provider usage API (partial)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "2"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "logic-reviewed, validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "AML.T0042",
+      "score": 40,
+      "color": "",
+      "comment": "DE-ATL-0025: Query-and-Response Harvesting Consistent With Proxy Model Training\ntelemetry: LLM gateway (not-present)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "logic-reviewed"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "AML.T0044",
+      "score": 65,
+      "color": "",
+      "comment": "DE-ATL-0012: Model Weights or Artefacts Downloaded From the Registry by an Unexpected Principal\ntelemetry: Model registry (partial)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "AML.T0046",
+      "score": 65,
+      "color": "",
+      "comment": "DE-ATL-0027: Model Serving Degradation Consistent With Chaff Injection or Context Flooding\ntelemetry: Model serving platform (partial)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "AML.T0050",
+      "score": 70,
+      "color": "",
+      "comment": "DE-ATL-0003: Agent Tool Arguments Containing Command, Query, or Path Traversal Syntax\nDE-ATL-0006: Agent Code Execution Tool Accessing Resources Outside Its Sandbox Boundary\ntelemetry: Agent runtime (not-present), eBPF runtime sensor in the sandbox (not-installed)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "2"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural, technique"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "AML.T0051.000",
+      "score": 50,
+      "color": "",
+      "comment": "DE-ATL-0004: Direct Prompt Injection - Instruction Override Attempts Escalating Within a Session\ntelemetry: LLM gateway (not-present)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "technique"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "AML.T0051.001",
+      "score": 75,
+      "color": "",
+      "comment": "DE-ATL-0001: Privileged Agent Tool Invocation Immediately Preceded by Retrieval From Untrusted Content\nDE-ATL-0005: Agent-Initiated Outbound Request to a Destination First Observed in Retrieved Content\ntelemetry: Agent runtime (not-present), Egress proxy (enabled), LLM gateway (not-present)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "2"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "AML.T0053",
+      "score": 90,
+      "color": "",
+      "comment": "DE-ATL-0001: Privileged Agent Tool Invocation Immediately Preceded by Retrieval From Untrusted Content\nDE-ATL-0002: Agent Invokes a Tool That Is Anomalous for the Conversation and Principal\nDE-ATL-0003: Agent Tool Arguments Containing Command, Query, or Path Traversal Syntax\nDE-ATL-0006: Agent Code Execution Tool Accessing Resources Outside Its Sandbox Boundary\nDE-ATL-0018: Agent Chains Tool Invocations to Reach a Capability Beyond the Principal's Direct Entitlement\ntelemetry: Agent runtime (not-present), LLM gateway (not-present), eBPF runtime sensor in the sandbox (not-installed)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "5"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural, technique"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "AML.T0054",
+      "score": 55,
+      "color": "",
+      "comment": "DE-ATL-0019: Guardrail Bypass Followed by Successful Use of a Restricted Capability\ntelemetry: LLM gateway (not-present)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "AML.T0055",
+      "score": 50,
+      "color": "",
+      "comment": "DE-ATL-0022: Credential Material Present in Prompt Content, Tool Arguments, or Agent Workspace\ntelemetry: LLM gateway (not-present)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "technique"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "AML.T0056",
+      "score": 55,
+      "color": "",
+      "comment": "DE-ATL-0008: System Prompt Content Disclosed in Model Output\ntelemetry: LLM gateway (not-present)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "AML.T0057",
+      "score": 70,
+      "color": "",
+      "comment": "DE-ATL-0009: Model Response Containing Retrieved Content the Requesting Principal Is Not Entitled To\nDE-ATL-0021: Model Output Containing Image, Link, or Markup Constructs That Trigger Outbound Requests\ntelemetry: LLM gateway (not-present), Retrieval service (not-present)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "2"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural, technique"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "AML.T0058",
+      "score": 80,
+      "color": "",
+      "comment": "DE-ATL-0013: Model Artefact Promoted to Production Without Signature Verification or Security Scan\nDE-ATL-0029: Model or Dataset Retrieved From an Unapproved Public Hub Into the Build or Training Environment\ntelemetry: Egress proxy (enabled), Model registry (partial)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "2"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "AML.T0059",
+      "score": 65,
+      "color": "",
+      "comment": "DE-ATL-0030: Anomalous Contribution Pattern to a Training Dataset Version\ntelemetry: Training pipeline (partial)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "AML.T0060",
+      "score": 55,
+      "color": "",
+      "comment": "DE-ATL-0015: Installation of a Package Matching a Model-Suggested Name Not Present in the Dependency Manifest\ntelemetry: Endpoint process telemetry (partial), LLM gateway (not-present)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "AML.T0061",
+      "score": 40,
+      "color": "",
+      "comment": "DE-ATL-0017: Identical Injection Marker Observed Across Multiple Independent Sessions\ntelemetry: LLM gateway (not-present)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "logic-reviewed"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "AML.T0064",
+      "score": 40,
+      "color": "",
+      "comment": "DE-ATL-0028: Systematic Mapping of Retrieval Corpus Contents via Crafted Queries\ntelemetry: Retrieval service (not-present)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "logic-reviewed"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "AML.T0066",
+      "score": 50,
+      "color": "",
+      "comment": "DE-ATL-0016: Retrieval Corpus Content Indexed Containing Model-Directed Instruction Text\ntelemetry: Retrieval indexer (not-present)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "technique"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "AML.T0067",
+      "score": 50,
+      "color": "",
+      "comment": "DE-ATL-0021: Model Output Containing Image, Link, or Markup Constructs That Trigger Outbound Requests\ntelemetry: LLM gateway (not-present)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "technique"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "AML.T0068",
+      "score": 50,
+      "color": "",
+      "comment": "DE-ATL-0020: Prompt Content Containing Encoding, Homoglyphs, or Zero-Width Characters\ntelemetry: LLM gateway (not-present)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "technique"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "AML.T0069.002",
+      "score": 70,
+      "color": "",
+      "comment": "DE-ATL-0008: System Prompt Content Disclosed in Model Output\nDE-ATL-0023: Systematic Probing for System Prompt Content and Model Identity\ntelemetry: LLM gateway (not-present)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "2"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural, technique"
+        },
+        {
+          "name": "validation",
+          "value": "logic-reviewed, validated"
+        }
+      ],
+      "showSubtechniques": true
+    }
+  ],
+  "gradient": {
+    "colors": [
+      "#ff6666",
+      "#ffe766",
+      "#8ec843"
+    ],
+    "minValue": 0,
+    "maxValue": 100
+  },
+  "legendItems": [
+    {
+      "label": "0-40 thin or telemetry-blocked",
+      "color": "#ff6666"
+    },
+    {
+      "label": "41-70 partial",
+      "color": "#ffe766"
+    },
+    {
+      "label": "71-100 solid",
+      "color": "#8ec843"
+    }
+  ],
+  "showTacticRowBackground": true,
+  "tacticRowBackground": "#dddddd",
+  "selectTechniquesAcrossTactics": true
+}

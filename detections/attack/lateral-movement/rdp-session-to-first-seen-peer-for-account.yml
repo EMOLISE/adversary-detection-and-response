@@ -1,0 +1,124 @@
+title: RDP Session Established to a Host the Account Has Never Accessed
+id: 93bc262f-4f81-59ed-93e8-3844d6e136cd
+status: experimental
+description: >
+  Detects an interactive remote desktop logon where the account-to-target pairing has not
+  been observed in the preceding baseline period. Administrators have stable access
+  patterns; an adversary using stolen credentials produces new edges in the access graph,
+  and those new edges are the signal.
+references:
+  - https://attack.mitre.org/techniques/T1021/001/
+author: EMO
+date: 2026-07-19
+modified: 2026-08-30
+tags:
+  - attack.lateral-movement
+  - attack.t1021.001
+logsource:
+  product: windows
+  service: security
+detection:
+  selection:
+    EventID: 4624
+    LogonType:
+      - '10'
+      - '7'
+  condition: selection
+falsepositives:
+  - New staff or role changes producing legitimately new access patterns
+  - Incident response and maintenance work reaching unfamiliar hosts
+  - Newly provisioned hosts with no access history
+level: medium
+fields:
+  - TargetUserName
+  - IpAddress
+  - ComputerName
+  - LogonType
+metadata:
+  ref: DE-ATK-0055
+  durability: behavioural
+  adversary_profile: [A, B]
+  platforms: [Windows]
+  environment_assumptions:
+    - "A 60-day account-to-target RDP baseline is maintained"
+    - "Asset inventory can classify targets by tier"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0008, name: Lateral Movement}
+    techniques:
+      - {id: T1021.001, name: "Remote Services: Remote Desktop Protocol"}
+  telemetry:
+    - source: "Windows Security"
+      identifier: "EventID 4624 LogonType 10, 4778/4779 for session reconnection"
+      default_state: "enabled"
+      enabling_config: "Logon auditing enabled by default in common baselines"
+      fields_used: [TargetUserName, IpAddress, LogonType, WorkstationName, Computer]
+      volume_class: high
+      retention_required_days: 180
+  false_positives:
+    - source: "Role changes and new staff"
+      frequency: "weekly"
+      discriminator: "HR or access management records show a recent role change, and the new pattern persists"
+      handling: "Auto-promote to baseline after 7 days of benign recurrence"
+  tuning:
+    permitted:
+      - "Baseline auto-promotion after sustained benign recurrence"
+      - "Suppression during declared incident response windows for the responding team"
+    forbidden:
+      - "Do not exclude administrative accounts; they are the accounts an adversary wants"
+      - "Do not exclude jump hosts as sources without also baselining the account-to-target pair beyond them"
+  severity_model:
+    base_impact: medium
+    confidence: low
+    modifiers:
+      - "+2 if the target is tier-0"
+      - "+1 if the source host is also new for this account"
+      - "+1 if the logon occurs outside the account's normal hours"
+      - "+1 if the account has other alerts within 24 hours"
+  triage:
+    - step: 1
+      question: "Is the target tier-0 or otherwise sensitive?"
+      data: "Asset inventory"
+      if_yes: "Escalate immediately and verify with the account owner out of band"
+      if_no: "Continue"
+    - step: 2
+      question: "Does a role change, ticket, or incident explain the new access?"
+      data: "Access management records, ticketing"
+      if_yes: "Add to baseline and close"
+      if_no: "Continue"
+    - step: 3
+      question: "Is the source host also unusual for this account, and are there other alerts?"
+      data: "Source baseline, alert history for the account"
+      if_yes: "Escalate to PB-0006 and PB-0003 in parallel; treat the account as compromised"
+      if_no: "Contact the account owner; close if confirmed"
+  response:
+    playbook: playbooks/PB-0006-lateral-movement.md
+    soar_entrypoint: soar.playbooks.lateral_movement.handle_rdp_new_peer
+    automation_class: enrich
+  validation:
+    status: logic-reviewed
+    atomic_tests: []
+    independent_implementations: 0
+    notes: >
+      Logic validated against replayed authentication data with a synthetic baseline.
+      Effectiveness depends entirely on baseline quality, which cannot be assessed outside
+      a production estate; this is stated rather than claimed as validated.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 180
+    last_reviewed: 2026-08-30
+  expressiveness:
+    sigma_complete: false
+    reason: "First-seen comparison against a rolling account-to-target baseline"
+    authoritative_implementation: conversions.splunk
+conversions:
+  splunk: |
+    index=wineventlog EventCode=4624 LogonType=10
+    | eval pair=TargetUserName."|".host
+    | lookup rdp_access_baseline pair OUTPUT first_seen sessions
+    | where isnull(first_seen)
+    | lookup asset_inventory hostname AS host OUTPUT tier
+    | eval severity=case(tier="tier0","high", true(),"medium")
+    | table _time TargetUserName host IpAddress tier severity

@@ -1,0 +1,140 @@
+title: Backup Repository, Job, or Retention Policy Deleted or Modified
+id: b2344bfe-e16c-5b89-9af5-29213f858ce1
+status: experimental
+description: >
+  Detects deletion or modification of backup repositories, jobs, snapshots, and retention
+  settings across on-premises backup platforms and cloud snapshot services. Destroying the
+  recovery capability before encryption is what converts a recoverable incident into an
+  extortion event, and it usually happens hours before the encryption itself.
+references:
+  - https://attack.mitre.org/techniques/T1490/
+  - https://attack.mitre.org/techniques/T1485/
+author: EMO
+date: 2026-07-26
+modified: 2026-08-30
+tags:
+  - attack.impact
+  - attack.t1490
+  - attack.t1485
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection_aws:
+    eventName:
+      - 'DeleteBackupVault'
+      - 'DeleteRecoveryPoint'
+      - 'DeleteBackupPlan'
+      - 'DeleteSnapshot'
+      - 'DeleteDBSnapshot'
+      - 'DeleteDBClusterSnapshot'
+      - 'PutBucketLifecycleConfiguration'
+      - 'DeleteBucket'
+      - 'PutBucketVersioning'
+      - 'DeleteObjectVersion'
+  selection_onprem_process:
+    CommandLine|contains:
+      - 'Remove-VBRBackup'
+      - 'Remove-VBRJob'
+      - 'Get-VBRBackup | Remove-VBRBackup'
+      - 'veeam'
+      - 'Remove-Item -Path *\\Backup'
+  condition: selection_aws or selection_onprem_process
+falsepositives:
+  - Lifecycle management removing expired backups
+  - Decommissioning of retired systems
+  - Storage cost optimisation work
+level: critical
+fields:
+  - userIdentity.arn
+  - eventName
+  - requestParameters
+  - Image
+  - CommandLine
+metadata:
+  ref: DE-ATK-0067
+  durability: behavioural
+  adversary_profile: [A]
+  platforms: [AWS, Azure, Windows]
+  environment_assumptions:
+    - "Backup infrastructure has an independent administrative identity plane so that domain compromise does not automatically grant backup administration"
+    - "Immutable or air-gapped backup copies exist for tier-0 data"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0040, name: Impact}
+    techniques:
+      - {id: T1490, name: "Inhibit System Recovery"}
+      - {id: T1485, name: "Data Destruction"}
+  telemetry:
+    - source: "AWS CloudTrail"
+      identifier: "Backup, EC2, and RDS deletion events"
+      default_state: "enabled"
+      enabling_config: "docs/04 §5.1"
+      fields_used: [eventName, userIdentity, requestParameters, sourceIPAddress]
+      volume_class: very-high
+      retention_required_days: 730
+    - source: "Backup platform audit log"
+      identifier: "Job, repository, and retention modifications"
+      default_state: "partial"
+      enabling_config: "Forward backup platform audit logs to the SIEM; these are frequently not collected, which is a significant gap given the target's value"
+      fields_used: [user, action, object, result]
+      volume_class: low
+      retention_required_days: 730
+  false_positives:
+    - source: "Lifecycle expiry and decommissioning"
+      frequency: "weekly"
+      discriminator: "Operation is performed by the lifecycle automation identity or matches a decommissioning change record"
+      handling: "Exclude the lifecycle automation identity paired with its source; enrich decommissioning with change records"
+  tuning:
+    permitted:
+      - "Exclusion of the backup lifecycle automation identity paired with its expected source"
+    forbidden:
+      - "Do not exclude backup administrators - compromised backup administration is the objective of this technique"
+      - "Do not exclude versioning or lifecycle policy changes; disabling versioning is a quiet way to remove recoverability"
+  severity_model:
+    base_impact: critical
+    confidence: high
+    modifiers:
+      - "+2 if performed by an identity that does not normally administer backups"
+      - "+2 if multiple repositories or snapshot sets are affected"
+      - "+1 if security tooling tampering or recovery inhibition occurred in the preceding 48 hours"
+  triage:
+    - step: 1
+      question: "Which identity performed the action, and does it normally administer backups?"
+      data: "Identity, 90-day backup administration history"
+      if_yes: "Verify against a change record"
+      if_no: "Declare a P1 incident and activate PB-0008 pre-emptively; assume encryption is imminent"
+    - step: 2
+      question: "What was destroyed, and do immutable or offline copies remain?"
+      data: "Backup platform inventory, immutable copy status"
+      if_yes: "Recovery capability retained - continue investigation and protect remaining copies immediately"
+      if_no: "Escalate to executive incident management; recovery is materially compromised"
+    - step: 3
+      question: "Is there corroborating pre-encryption activity in the estate?"
+      data: "Alerts for security tooling tampering and recovery inhibition over 48 hours"
+      if_yes: "Full PB-0008 activation including pre-emptive containment of file servers and hypervisors"
+      if_no: "Continue investigation with backup infrastructure under enhanced monitoring"
+  response:
+    playbook: playbooks/PB-0008-ransomware.md
+    soar_entrypoint: soar.playbooks.impact.handle_backup_tampering
+    automation_class: contain-auto
+  validation:
+    status: validated
+    atomic_tests: ["CUSTOM-IM-002"]
+    independent_implementations: 2
+    notes: >
+      Validated in a lab account by deleting a snapshot and by disabling bucket versioning,
+      confirming both destructive paths are captured. On-premises backup platform coverage
+      was validated against sample audit records rather than by execution.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 90
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=cloudtrail eventName IN ("DeleteBackupVault","DeleteRecoveryPoint","DeleteBackupPlan","DeleteSnapshot","DeleteDBSnapshot","DeleteDBClusterSnapshot","PutBucketVersioning","PutBucketLifecycleConfiguration","DeleteBucket")
+    | lookup backup_lifecycle_identities arn AS userIdentity.arn OUTPUT attested
+    | where isnull(attested)
+    | table _time userIdentity.arn eventName requestParameters sourceIPAddress

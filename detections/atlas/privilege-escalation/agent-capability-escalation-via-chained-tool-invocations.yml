@@ -1,0 +1,116 @@
+title: Agent Chains Tool Invocations to Reach a Capability Beyond the Principal's Direct Entitlement
+id: eaed56ef-1861-5027-9f08-ff639971732b
+status: experimental
+description: >
+  Detects a session in which an agent uses the output of one tool as input to another in a way
+  that produces an effect the requesting principal could not achieve directly. The agent's
+  service identity typically holds broader permissions than any individual user, so tool
+  chaining is a confused-deputy privilege escalation path that exists by construction in most
+  agent designs.
+references:
+  - https://atlas.mitre.org/techniques/AML.T0053
+author: EMO
+date: 2026-08-04
+modified: 2026-08-30
+tags:
+  - atlas.privilege-escalation
+  - atlas.aml.t0053
+logsource:
+  product: ai_platform
+  service: agent_runtime
+detection:
+  selection:
+    decision.outcome: 'allowed'
+    principal_entitlement_check: 'principal_not_entitled'
+  condition: selection
+falsepositives:
+  - Intentional designs where the agent is meant to perform actions on behalf of users who lack direct access
+  - Entitlement data lag
+level: critical
+fields:
+  - session_id
+  - principal.user_id
+  - principal.effective_identity
+  - tool.name
+  - tool.target_system
+metadata:
+  ref: DE-ATL-0018
+  durability: behavioural
+  adversary_profile: [D3]
+  platforms: [Agent runtime]
+  environment_assumptions:
+    - "The agent runtime evaluates, and records, whether the requesting principal could perform the action directly, even where it proceeds anyway"
+    - "The delegation chain is recorded on every tool invocation"
+  mitre:
+    framework: atlas
+    version: "current"
+    tactics:
+      - {id: AML.TA0012, name: Privilege Escalation}
+    techniques:
+      - {id: AML.T0053, name: "AI Agent Tool Invocation"}
+  telemetry:
+    - source: "Agent runtime"
+      identifier: "DS-38 with principal entitlement evaluation and delegation chain"
+      default_state: "not-present"
+      enabling_config: "docs/04 §8.2, extended with a principal_entitlement_check field. Recording the check even when the action proceeds is the design decision that makes this rule possible"
+      fields_used: [principal.user_id, principal.effective_identity, principal.delegation_chain, tool.name, tool.target_system, decision]
+      volume_class: medium
+      retention_required_days: 365
+  false_positives:
+    - source: "Intentional delegated-authority designs"
+      frequency: "continuous where such designs exist"
+      discriminator: "The tool is registered as an intentional delegation, with a documented approval"
+      handling: "Register intentional delegations explicitly; every unregistered one is a finding worth reviewing"
+  tuning:
+    permitted:
+      - "Exclusion of tools registered as intentional delegated-authority operations"
+    forbidden:
+      - "Do not register a delegation retrospectively to close an alert; registration requires an approval record"
+      - "Do not suppress where the principal is an administrator - the question is whether the specific action was within their entitlement, not their seniority"
+  severity_model:
+    base_impact: critical
+    confidence: medium
+    modifiers:
+      - "+2 if untrusted retrieval preceded the invocation"
+      - "+2 if the target system is production"
+      - "+1 if the chain involved more than two tools"
+      - "-2 if the tool is a registered intentional delegation"
+  triage:
+    - step: 1
+      question: "Is the tool a registered intentional delegation?"
+      data: "Delegation register"
+      if_yes: "Close; confirm the registration's approval is current"
+      if_no: "Continue at P1"
+    - step: 2
+      question: "Did untrusted retrieval precede the chain?"
+      data: "context.preceding_retrieval_provenance"
+      if_yes: "Handle jointly with DE-ATL-0001 as injection-driven privilege escalation"
+      if_no: "Continue; the principal may be deliberately exploiting the agent's permissions"
+    - step: 3
+      question: "What effect did the chain produce, and is it reversible?"
+      data: "Tool results and target system audit logs"
+      if_yes: "Reverse where possible, then treat as a design finding requiring a permission model fix"
+      if_no: "Escalate to incident management and constrain the agent's identity pending remediation"
+  response:
+    playbook: playbooks/PB-0012-ai-system-compromise.md
+    soar_entrypoint: soar.playbooks.ai_privilege_escalation.handle_capability_escalation
+    automation_class: contain-auto
+  validation:
+    status: validated
+    atomic_tests: ["ATLAS-PE-001"]
+    independent_implementations: 2
+    notes: >
+      Validated in the lab agent by having a principal without direct access request an
+      action that the agent's identity could perform, once directly and once through a
+      two-tool chain, confirming both are detected by the entitlement check.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 90
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=ai_agent sourcetype=agent:tool_invocation
+      decision.outcome=allowed principal_entitlement_check=principal_not_entitled
+    | lookup delegation_register tool AS tool.name OUTPUT registered approval_ref
+    | where isnull(registered)
+    | table _time session_id principal.user_id principal.effective_identity tool.name tool.target_system

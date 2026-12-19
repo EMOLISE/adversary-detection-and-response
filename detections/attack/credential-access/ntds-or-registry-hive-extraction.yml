@@ -1,0 +1,131 @@
+title: Extraction of NTDS.dit or Registry Credential Hives
+id: 00621ab6-22d4-5f13-8d72-5639ec412491
+status: experimental
+description: >
+  Detects the mechanisms used to obtain the Active Directory database or the local
+  credential hives - shadow copy creation followed by file copy, ntdsutil media creation,
+  and reg.exe save of the SAM, SYSTEM, or SECURITY hives. Each yields offline-crackable
+  credential material and each is rare outside disaster recovery work.
+references:
+  - https://attack.mitre.org/techniques/T1003/003/
+  - https://attack.mitre.org/techniques/T1003/002/
+author: EMO
+date: 2026-07-14
+modified: 2026-08-30
+tags:
+  - attack.credential-access
+  - attack.t1003.003
+  - attack.t1003.002
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  selection_ntdsutil:
+    CommandLine|contains|all:
+      - 'ntdsutil'
+      - 'ifm'
+  selection_vss_copy:
+    CommandLine|contains:
+      - '\\?\GLOBALROOT\Device\HarddiskVolumeShadowCopy'
+      - 'ntds.dit'
+  selection_reg_save:
+    Image|endswith: '\reg.exe'
+    CommandLine|contains:
+      - 'save hklm\sam'
+      - 'save hklm\system'
+      - 'save hklm\security'
+      - 'save hklm\\sam'
+  selection_vssadmin_create:
+    Image|endswith: '\vssadmin.exe'
+    CommandLine|contains: 'create shadow'
+  condition: selection_ntdsutil or selection_vss_copy or selection_reg_save or selection_vssadmin_create
+falsepositives:
+  - Backup software creating shadow copies (extremely common)
+  - Domain controller promotion and disaster recovery procedures
+  - Support engineers capturing hives for troubleshooting
+level: critical
+fields:
+  - Image
+  - CommandLine
+  - User
+  - ComputerName
+  - ParentImage
+metadata:
+  ref: DE-ATK-0045
+  durability: technique
+  adversary_profile: [A, B]
+  platforms: [Windows, Active Directory]
+  environment_assumptions:
+    - "Command-line capture is enabled on domain controllers and servers"
+    - "Backup service accounts and their host set are known"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0006, name: Credential Access}
+    techniques:
+      - {id: T1003.003, name: "OS Credential Dumping: NTDS"}
+      - {id: T1003.002, name: "OS Credential Dumping: Security Account Manager"}
+  telemetry:
+    - source: "Sysmon / Windows Security"
+      identifier: "EID 1 / 4688 with command line"
+      default_state: "disabled"
+      enabling_config: "docs/04 §3.1; prioritise domain controllers"
+      fields_used: [Image, CommandLine, ParentImage, User]
+      volume_class: high
+      retention_required_days: 365
+  false_positives:
+    - source: "Backup software shadow copy creation"
+      frequency: "daily"
+      discriminator: "Parent is the backup agent service binary with a valid vendor signature, within the configured backup window"
+      handling: "Exclude the vssadmin create selection by parent image path plus signer; never exclude the ntds.dit or reg save selections"
+  tuning:
+    permitted:
+      - "Exclusion of the shadow copy creation selection by backup agent parent path plus signer"
+    forbidden:
+      - "Do not exclude the reg save or ntdsutil ifm selections for any account"
+      - "Do not exclude the backup service account itself - a stolen backup account is one of the most valuable credentials in the estate"
+      - "Do not exclude domain controllers from this rule"
+  severity_model:
+    base_impact: critical
+    confidence: high
+    modifiers:
+      - "+1 if the host is a domain controller"
+      - "+1 if the resulting file is subsequently archived or transferred"
+      - "-1 if the shadow copy creation is by an attested backup agent within its window"
+  triage:
+    - step: 1
+      question: "Which selection fired, and what is the parent process?"
+      data: "CommandLine and ParentImage"
+      if_yes: "reg save, ntdsutil ifm, or a direct ntds.dit reference - P1, treat as confirmed credential theft"
+      if_no: "Shadow copy creation by an attested backup agent - verify the window and close"
+    - step: 2
+      question: "Where did the output go, and was it moved off the host?"
+      data: "File creation events for the output path, subsequent archive and network activity"
+      if_yes: "Escalate to PB-0009 and PB-0010; treat as a confirmed credential material exfiltration"
+      if_no: "Continue; the material may still be staged locally"
+    - step: 3
+      question: "If a domain controller is involved, has krbtgt material been exposed?"
+      data: "Scope of the extracted database"
+      if_yes: "Initiate the krbtgt double-reset and domain-wide credential reset planning in PB-0009"
+      if_no: "Reset local account material for the affected host"
+  response:
+    playbook: playbooks/PB-0009-active-directory-compromise.md
+    soar_entrypoint: soar.playbooks.credential_access.handle_credential_hive_extraction
+    automation_class: contain-auto
+  validation:
+    status: validated
+    atomic_tests: ["T1003.003-1", "T1003.002-1"]
+    independent_implementations: 3
+    notes: >
+      Validated with ntdsutil IFM creation, with a shadow copy plus copy of ntds.dit, and
+      with reg.exe hive saves on a member server.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 180
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=sysmon EventCode=1
+    | where match(CommandLine,"(?i)(ntdsutil.*\bifm\b|GLOBALROOT\\\\Device\\\\HarddiskVolumeShadowCopy|ntds\.dit|reg(\.exe)?\s+save\s+hklm\\\\(sam|system|security)|vssadmin(\.exe)?\s+create\s+shadow)")
+    | table _time host User ParentImage Image CommandLine

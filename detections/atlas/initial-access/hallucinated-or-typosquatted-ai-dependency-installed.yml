@@ -1,0 +1,141 @@
+title: Installation of a Package Matching a Model-Suggested Name Not Present in the Dependency Manifest
+id: 27151ad2-8009-59dd-aec9-a52ec71b1569
+status: experimental
+description: >
+  Detects installation of a package that was named in a code assistant's output but does not
+  appear in the project's dependency manifest or in the internal package mirror. Adversaries
+  register package names that models commonly hallucinate, so a package that exists only
+  because a model suggested it is a supply chain risk regardless of whether the name was
+  hallucinated or merely obscure.
+references:
+  - https://atlas.mitre.org/techniques/AML.T0060
+  - https://atlas.mitre.org/techniques/AML.T0011.001
+author: EMO
+date: 2026-08-03
+modified: 2026-08-30
+tags:
+  - atlas.initial-access
+  - atlas.resource-development
+  - atlas.aml.t0060
+  - atlas.aml.t0011.001
+logsource:
+  category: process_creation
+detection:
+  selection_install:
+    CommandLine|contains:
+      - 'pip install'
+      - 'pip3 install'
+      - 'npm install'
+      - 'yarn add'
+      - 'poetry add'
+      - 'uv add'
+      - 'gem install'
+      - 'cargo add'
+  condition: selection_install
+falsepositives:
+  - Legitimate addition of a new dependency by a developer
+  - Exploratory installation during prototyping
+level: medium
+fields:
+  - CommandLine
+  - User
+  - ComputerName
+  - package_name
+metadata:
+  ref: DE-ATL-0015
+  durability: behavioural
+  adversary_profile: [D4]
+  platforms: [Windows, Linux, macOS]
+  environment_assumptions:
+    - "An internal package mirror or allow-list exists, so that a package absent from it is identifiable"
+    - "Code assistant outputs are logged at the gateway, enabling correlation between suggested and installed names"
+  mitre:
+    framework: atlas
+    version: "current"
+    tactics:
+      - {id: AML.TA0004, name: Initial Access}
+      - {id: AML.TA0003, name: Resource Development}
+    techniques:
+      - {id: AML.T0060, name: "Publish Hallucinated Entities"}
+      - {id: AML.T0011.001, name: "User Execution: Malicious Package"}
+  telemetry:
+    - source: "Endpoint process telemetry"
+      identifier: "Package manager invocations"
+      default_state: "partial"
+      enabling_config: "docs/04 §3.1, §4.1"
+      fields_used: [CommandLine, User, host]
+      volume_class: high
+      retention_required_days: 180
+    - source: "LLM gateway"
+      identifier: "DS-37 completions from the code assistant application"
+      default_state: "not-present"
+      enabling_config: "docs/04 §8.1; response content preview must be long enough to capture package names in code blocks"
+      fields_used: [response.content_preview, principal, application.app_id]
+      volume_class: high
+      retention_required_days: 180
+  false_positives:
+    - source: "Legitimate new dependencies"
+      frequency: "daily"
+      discriminator: "The package exists on the internal mirror or has substantial download history and maintainer provenance"
+      handling: "Require absence from the mirror and low package age or download count"
+  tuning:
+    permitted:
+      - "Suppression for packages present on the internal mirror"
+      - "Suppression for packages above a maturity threshold in age and download volume"
+    forbidden:
+      - "Do not suppress on the basis that the package installed successfully"
+      - "Do not exclude developer workstations - that is where this occurs"
+  severity_model:
+    base_impact: medium
+    confidence: medium
+    modifiers:
+      - "+3 if the package name appeared in a code assistant response to the same principal within 24 hours"
+      - "+2 if the package was published within the last 90 days"
+      - "+2 if the package name is within a small edit distance of a widely used package"
+      - "+1 if installation occurred on a build agent rather than a workstation"
+  triage:
+    - step: 1
+      question: "Did a code assistant suggest this package name to this principal recently?"
+      data: "Gateway completions for the principal over 24 hours"
+      if_yes: "Escalate; this is the slopsquatting pattern - quarantine the package and inspect it"
+      if_no: "Continue"
+    - step: 2
+      question: "What is the package's age, download history, and maintainer provenance?"
+      data: "Package registry metadata"
+      if_yes: "New and low-download - inspect the package contents, particularly install-time scripts"
+      if_no: "Mature package - add to the mirror and close"
+    - step: 3
+      question: "Did the installation execute install-time code, and what did it do?"
+      data: "Process and network telemetry during installation"
+      if_yes: "Treat the host as compromised; escalate to PB-0013 and PB-0004"
+      if_no: "Remove the package and record"
+  response:
+    playbook: playbooks/PB-0013-ai-supply-chain-compromise.md
+    soar_entrypoint: soar.playbooks.ai_initial_access.handle_suspicious_package_install
+    automation_class: enrich
+  validation:
+    status: validated
+    atomic_tests: ["ATLAS-IA-003"]
+    independent_implementations: 2
+    notes: >
+      Validated by installing a lab-published package with a name previously emitted by the
+      code assistant, and by installing a package absent from the mirror without a
+      corresponding suggestion, confirming both the correlated and uncorrelated paths.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 90
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=sysmon OR index=linux
+    | rex field=CommandLine "(?:pip3?|npm|yarn|poetry|uv|gem|cargo)\s+(?:install|add)\s+(?<package_name>[a-zA-Z0-9._-]+)"
+    | where isnotnull(package_name)
+    | lookup internal_package_mirror package AS package_name OUTPUT mirrored age_days downloads
+    | where isnull(mirrored)
+    | join type=left User
+        [ search index=ai_gateway application.app_id=code-assistant earliest=-24h
+          | rex field=response.content_preview "(?<suggested>[a-zA-Z0-9._-]{4,})"
+          | stats values(suggested) AS suggested_packages by principal.user_id
+          | rename principal.user_id AS User ]
+    | eval assistant_suggested=if(isnotnull(mvfind(suggested_packages, package_name)),"yes","no")
+    | table _time host User package_name assistant_suggested age_days downloads

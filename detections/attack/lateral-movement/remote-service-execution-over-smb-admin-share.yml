@@ -1,0 +1,142 @@
+title: Remote Service Execution Following Administrative Share Access
+id: abe2162b-c8e0-58aa-ab67-8a5a8d4b3419
+status: experimental
+description: >
+  Detects the remote service execution pattern - a network logon, a write to an
+  administrative share, and creation of a service that executes the written binary, all
+  from the same source within a short window. The sequence is the invariant of SMB-based
+  remote execution regardless of which utility implements it.
+references:
+  - https://attack.mitre.org/techniques/T1021/002/
+  - https://attack.mitre.org/techniques/T1570/
+author: EMO
+date: 2026-07-18
+modified: 2026-08-30
+tags:
+  - attack.lateral-movement
+  - attack.execution
+  - attack.t1021.002
+  - attack.t1570
+logsource:
+  product: windows
+  service: security
+detection:
+  selection_share:
+    EventID: 5145
+    ShareName:
+      - '\\*\ADMIN$'
+      - '\\*\C$'
+      - '\\*\IPC$'
+    AccessMask|contains: '0x2'
+  selection_service:
+    EventID: 7045
+  condition: selection_share and selection_service
+  timeframe: 10m
+falsepositives:
+  - Software deployment and patch management using administrative shares
+  - Remote administration by IT staff
+  - Backup agents writing to administrative shares
+level: high
+fields:
+  - IpAddress
+  - SubjectUserName
+  - ShareName
+  - RelativeTargetName
+  - ServiceName
+  - ImagePath
+metadata:
+  ref: DE-ATK-0052
+  durability: behavioural
+  adversary_profile: [A, B]
+  platforms: [Windows]
+  environment_assumptions:
+    - "Detailed File Share auditing (5145) is enabled on servers; it is high volume and may be scoped to tier-0 and server assets"
+    - "Deployment tooling source hosts are inventoried"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0008, name: Lateral Movement}
+      - {id: TA0002, name: Execution}
+    techniques:
+      - {id: T1021.002, name: "Remote Services: SMB/Windows Admin Shares"}
+      - {id: T1570, name: "Lateral Tool Transfer"}
+  telemetry:
+    - source: "Windows Security"
+      identifier: "EventID 5145 (detailed file share), 5140 (share access), 4624 type 3"
+      default_state: "disabled"
+      enabling_config: "Advanced Audit Policy > Object Access > Audit Detailed File Share = Success; scope to servers to control volume"
+      fields_used: [IpAddress, SubjectUserName, ShareName, RelativeTargetName, AccessMask]
+      volume_class: very-high
+      retention_required_days: 90
+    - source: "Windows System"
+      identifier: "EventID 7045 (service installed)"
+      default_state: "enabled"
+      enabling_config: "No configuration"
+      fields_used: [ServiceName, ImagePath, StartType]
+      volume_class: low
+      retention_required_days: 365
+  false_positives:
+    - source: "Deployment and patch management"
+      frequency: "hourly"
+      discriminator: "Source host is an inventoried management server and the service name matches the deployment product's pattern"
+      handling: "Exclude by source host plus service account plus service name pattern"
+  tuning:
+    permitted:
+      - "Exclusion by the triple of source host, service account, and service name pattern for inventoried deployment tooling"
+    forbidden:
+      - "Do not exclude the deployment service account independent of its source host - stolen deployment credentials used from elsewhere must alert"
+      - "Do not exclude short-lived services"
+  severity_model:
+    base_impact: high
+    confidence: high
+    modifiers:
+      - "+2 if the source host is a workstation"
+      - "+1 if the target is tier-0"
+      - "+1 if the same source performs the sequence against multiple targets within an hour"
+      - "-1 if the source is an inventoried deployment server with a matching account"
+  triage:
+    - step: 1
+      question: "What is the source host, and is it a management server or a workstation?"
+      data: "IpAddress from 5145, asset inventory"
+      if_yes: "Workstation source - escalate to P1; workstation-to-server remote execution is rarely legitimate"
+      if_no: "Continue"
+    - step: 2
+      question: "Does the written file and resulting service match a deployment product's pattern?"
+      data: "RelativeTargetName, ServiceName, ImagePath, deployment records"
+      if_yes: "Verify against the deployment run record and close"
+      if_no: "Escalate to PB-0006; preserve the written binary"
+    - step: 3
+      question: "How many distinct targets has this source executed against?"
+      data: "Aggregation of the sequence by source over 4 hours"
+      if_yes: "Multiple targets indicates active lateral movement - isolate the source and declare an incident"
+      if_no: "Contain the target, investigate the source account"
+  response:
+    playbook: playbooks/PB-0006-lateral-movement.md
+    soar_entrypoint: soar.playbooks.lateral_movement.handle_remote_service_execution
+    automation_class: contain-with-approval
+  validation:
+    status: validated
+    atomic_tests: ["T1021.002-1", "T1570-1"]
+    independent_implementations: 2
+    notes: >
+      Validated with a service-based remote execution utility and with a manual copy to
+      ADMIN$ followed by sc.exe remote service creation, confirming the sequence detection
+      is not tied to a specific utility.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 180
+    last_reviewed: 2026-08-30
+  expressiveness:
+    sigma_complete: false
+    reason: "Requires a temporal join between share write events and service installation events"
+    authoritative_implementation: conversions.splunk
+conversions:
+  splunk: |
+    index=wineventlog EventCode=5145 ShareName IN ("*ADMIN$","*C$") AccessMask="*0x2*"
+    | eval write_time=_time
+    | join type=inner host max=0
+        [ search index=wineventlog EventCode=7045 | eval svc_time=_time
+          | fields host svc_time ServiceName ImagePath ]
+    | where svc_time > write_time AND (svc_time - write_time) < 600
+    | table write_time svc_time host IpAddress SubjectUserName RelativeTargetName ServiceName ImagePath

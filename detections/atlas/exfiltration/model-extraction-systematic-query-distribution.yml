@@ -1,0 +1,133 @@
+title: Model Extraction - Systematic High-Volume Querying With Boundary-Probing Distribution
+id: 648464c1-0e5a-587c-92ac-b8df8e822b93
+status: experimental
+description: >
+  Detects a principal issuing a high volume of inference requests whose input distribution is
+  characteristic of extraction rather than use - low semantic diversity with systematic
+  perturbation, high rate, and outputs clustered near decision boundaries. Model extraction
+  requires many queries by construction, which makes it one of the genuinely detectable AI
+  attacks.
+references:
+  - https://atlas.mitre.org/techniques/AML.T0024.002
+  - https://atlas.mitre.org/techniques/AML.T0005
+author: EMO
+date: 2026-07-30
+modified: 2026-08-30
+tags:
+  - atlas.exfiltration
+  - atlas.ai-attack-staging
+  - atlas.aml.t0024.002
+  - atlas.aml.t0005
+logsource:
+  product: ai_platform
+  service: llm_gateway
+detection:
+  selection:
+    event_type: 'llm.completion'
+  condition: selection
+  timeframe: 24h
+falsepositives:
+  - Automated evaluation and regression testing of the model
+  - Batch scoring workloads
+  - Load testing
+level: high
+fields:
+  - principal.user_id
+  - application.app_id
+  - model.name
+  - cost.input_tokens
+  - request.user_content_hash
+metadata:
+  ref: DE-ATL-0007
+  durability: behavioural
+  adversary_profile: [D2]
+  platforms: [LLM gateway, Model serving]
+  environment_assumptions:
+    - "Request content hashes and near-duplicate similarity are computable at the gateway"
+    - "A per-principal query volume and diversity baseline exists"
+  mitre:
+    framework: atlas
+    version: "current"
+    tactics:
+      - {id: AML.TA0010, name: Exfiltration}
+      - {id: AML.TA0001, name: AI Attack Staging}
+    techniques:
+      - {id: AML.T0024.002, name: "Exfiltration via AI Inference API: Extract AI Model"}
+      - {id: AML.T0005, name: "Create Proxy AI Model"}
+  telemetry:
+    - source: "LLM gateway / model serving"
+      identifier: "DS-37 and DS-41 - completions and token accounting"
+      default_state: "not-present"
+      enabling_config: "docs/04 §8.1 and §8.3; retention of at least 12 months is required because extraction campaigns operate over weeks"
+      fields_used: [principal, model.name, request.user_content_hash, request.user_content_length, cost.input_tokens, response.content_hash]
+      volume_class: high
+      retention_required_days: 365
+  false_positives:
+    - source: "Automated evaluation and batch scoring"
+      frequency: "daily"
+      discriminator: "The principal is a registered evaluation or batch service account with a documented schedule"
+      handling: "Exclude registered evaluation principals; require them to be registered rather than inferred"
+  tuning:
+    permitted:
+      - "Exclusion of registered evaluation and batch scoring service principals"
+    forbidden:
+      - "Do not raise the volume threshold to accommodate an unregistered high-volume consumer - register it instead"
+      - "Do not exclude authenticated internal users; internal extraction of a model is a material IP loss"
+  severity_model:
+    base_impact: high
+    confidence: medium
+    modifiers:
+      - "+2 if the targeted model is the fraud scorer or another model with direct business impact"
+      - "+2 if query volume exceeds the principal's 30-day baseline by more than an order of magnitude"
+      - "+1 if inputs show systematic perturbation - high lexical similarity with small controlled variation"
+      - "+1 if the principal is external or unauthenticated"
+  triage:
+    - step: 1
+      question: "Is the principal a registered evaluation or batch service account?"
+      data: "Service principal register"
+      if_yes: "Verify the schedule and volume match the registration, then close"
+      if_no: "Continue"
+    - step: 2
+      question: "What is the input distribution - are queries near-duplicates with small systematic variations?"
+      data: "Content hash clustering and near-duplicate analysis over the window"
+      if_yes: "Consistent with extraction or adversarial example search - escalate to PB-0012"
+      if_no: "Likely a legitimate high-volume workload; register it and close"
+    - step: 3
+      question: "Which model was targeted, and what is its IP and business value?"
+      data: "Model registry, business impact classification"
+      if_yes: "High-value model - escalate to P1, apply rate limiting and consider suspending the principal's access"
+      if_no: "Apply rate limiting and monitor"
+  response:
+    playbook: playbooks/PB-0012-ai-system-compromise.md
+    soar_entrypoint: soar.playbooks.ai_exfiltration.handle_model_extraction
+    automation_class: contain-with-approval
+  validation:
+    status: validated
+    atomic_tests: ["ATLAS-EF-001"]
+    independent_implementations: 2
+    notes: >
+      Validated against a lab classifier with a systematic boundary-probing query set and
+      with a random high-volume query set, confirming the distribution measures separate
+      extraction-shaped traffic from ordinary high volume.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 90
+    last_reviewed: 2026-08-30
+  expressiveness:
+    sigma_complete: false
+    reason: "Requires distributional analysis of query content over a long window"
+    authoritative_implementation: conversions.splunk
+conversions:
+  splunk: |
+    index=ai_gateway sourcetype=llm:completion earliest=-24h
+    | stats count AS queries, dc('request.user_content_hash') AS distinct_inputs,
+            avg('request.user_content_length') AS avg_len, stdev('request.user_content_length') AS stdev_len,
+            sum('cost.input_tokens') AS tokens by principal.user_id, model.name
+    | eval diversity=round(distinct_inputs/queries,3)
+    | eval len_cv=round(stdev_len/(avg_len+1),3)
+    | lookup principal_query_baseline principal AS principal.user_id OUTPUT baseline_daily
+    | eval ratio=round(queries/coalesce(baseline_daily,50),1)
+    | where queries >= 2000 AND (diversity < 0.6 OR len_cv < 0.15) AND ratio > 5
+    | lookup registered_batch_principals principal AS principal.user_id OUTPUT registered
+    | where isnull(registered)
+    | table principal.user_id model.name queries distinct_inputs diversity len_cv ratio tokens

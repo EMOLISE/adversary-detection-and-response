@@ -1,0 +1,33 @@
+# Corporate and approved third-party domains.
+#
+# Used by DE-ATK-0003 to suppress lookalike-domain alerts for domains the organisation
+# owns or has approved. The list is deliberately narrow: a broad allow-list here removes
+# the detection's value, because adversary infrastructure is cheap to host on reputable
+# platforms.
+
+corporate:
+  - example.com
+  - example-corp.com
+  - example.net
+
+protected_brands:
+  # Brands whose impersonation matters most. Lexical similarity is measured against these.
+  - domain: example.com
+    reason: "corporate identity"
+  - domain: login.microsoftonline.com
+    reason: "identity provider; impersonation targets credentials directly"
+  - domain: okta.com
+    reason: "federation provider"
+
+approved_saas:
+  - salesforce.com
+  - workday.com
+  - atlassian.net
+  - slack.com
+  - github.com
+
+content_delivery:
+  # Registrable domain only. Subdomain novelty on these is expected and not a signal.
+  - cloudfront.net
+  - akamaized.net
+  - fastly.net

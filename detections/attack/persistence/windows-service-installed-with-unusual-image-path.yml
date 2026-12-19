@@ -1,0 +1,146 @@
+title: Windows Service Installed With an Image Path in a User-Writable Directory or Invoking an Interpreter
+id: 6d81ad06-fabc-51f8-bf47-516e1e7a769c
+status: experimental
+description: >
+  Detects service installation where the service binary resides outside the system or
+  Program Files directories, or where the service command line invokes an interpreter.
+  Service creation requires administrative privilege and provides SYSTEM-level execution
+  that survives reboot, making it a preferred persistence and lateral movement mechanism
+  once privilege has been obtained.
+references:
+  - https://attack.mitre.org/techniques/T1543/003/
+  - https://attack.mitre.org/techniques/T1569/002/
+author: EMO
+date: 2026-06-30
+modified: 2026-08-30
+tags:
+  - attack.persistence
+  - attack.privilege-escalation
+  - attack.t1543.003
+  - attack.t1569.002
+logsource:
+  product: windows
+  service: system
+detection:
+  selection:
+    Provider_Name: 'Service Control Manager'
+    EventID: 7045
+  suspicious_path:
+    ImagePath|contains:
+      - '\Users\'
+      - '\AppData\'
+      - '\ProgramData\'
+      - '\Windows\Temp\'
+      - '\PerfLogs\'
+      - '\Windows\Tasks\'
+      - 'powershell'
+      - 'pwsh'
+      - 'cmd.exe /c'
+      - 'rundll32'
+      - '-enc'
+      - '\\\\'
+  condition: selection and suspicious_path
+falsepositives:
+  - Deployment tooling installing temporary services
+  - Vendor installers staging service binaries in ProgramData
+  - Backup and imaging agents
+level: high
+fields:
+  - ServiceName
+  - ImagePath
+  - ServiceType
+  - StartType
+  - AccountName
+metadata:
+  ref: DE-ATK-0022
+  durability: technique
+  adversary_profile: [A, B]
+  platforms: [Windows]
+  environment_assumptions:
+    - "The System event log is collected from servers and workstations"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0003, name: Persistence}
+      - {id: TA0004, name: Privilege Escalation}
+    techniques:
+      - {id: T1543.003, name: "Create or Modify System Process: Windows Service"}
+      - {id: T1569.002, name: "System Services: Service Execution"}
+  telemetry:
+    - source: "Windows System log"
+      identifier: "EventID 7045 (service installed)"
+      default_state: "enabled"
+      enabling_config: "No configuration required; ensure the System log is forwarded"
+      fields_used: [ServiceName, ImagePath, ServiceType, StartType, AccountName]
+      volume_class: low
+      retention_required_days: 365
+    - source: "Windows Security"
+      identifier: "EventID 4697 (service installed, audited)"
+      default_state: "disabled"
+      enabling_config: "Advanced Audit Policy > System > Audit Security System Extension = Success"
+      fields_used: [ServiceName, ServiceFileName, ServiceAccount]
+      volume_class: low
+      retention_required_days: 365
+  false_positives:
+    - source: "Deployment tooling temporary services"
+      frequency: "daily"
+      discriminator: "Service name matches a documented deployment pattern, the service is removed within minutes, and the binary is signed by the deployment vendor"
+      handling: "Exclude by service name pattern plus binary signer"
+  tuning:
+    permitted:
+      - "Exclusion by service name pattern plus binary signer for attested deployment tooling"
+    forbidden:
+      - "Do not exclude short-lived services generically; remote execution tooling creates and removes services within seconds by design"
+      - "Do not exclude services running as LocalSystem - that is the objective of the technique"
+      - "Do not exclude ProgramData paths"
+  severity_model:
+    base_impact: high
+    confidence: medium
+    modifiers:
+      - "+2 if the image path is a UNC path"
+      - "+1 if the service is removed within 10 minutes of creation"
+      - "+1 if the binary is unsigned"
+      - "+1 if the host is tier-0"
+  triage:
+    - step: 1
+      question: "Where does the service binary reside, and is it signed?"
+      data: "ImagePath, signature of the referenced binary"
+      if_yes: "Unsigned, UNC, or user-writable - escalate to PB-0006 as suspected lateral movement or persistence"
+      if_no: "Continue"
+    - step: 2
+      question: "Was there a network logon to this host immediately before the service creation?"
+      data: "4624 logon type 3 within 5 minutes preceding the 7045"
+      if_yes: "Remote service creation - identify the source host and escalate to PB-0006 at P1"
+      if_no: "Continue"
+    - step: 3
+      question: "Does the service match an attested deployment pattern?"
+      data: "Deployment records, service name pattern, binary signer"
+      if_yes: "Close as FP-Deployment"
+      if_no: "Preserve the binary, remove the service, escalate to Tier 2"
+  response:
+    playbook: playbooks/PB-0006-lateral-movement.md
+    soar_entrypoint: soar.playbooks.persistence.handle_service_installation
+    automation_class: contain-with-approval
+  validation:
+    status: validated
+    atomic_tests: ["T1543.003-1", "T1569.002-1"]
+    independent_implementations: 3
+    notes: >
+      Validated with sc.exe create, with a remote service creation over SMB, and with a
+      direct CreateService API call from a compiled binary.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 180
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=wineventlog EventCode=7045
+    | search ImagePath IN ("*\\Users\\*","*\\AppData\\*","*\\ProgramData\\*","*\\Windows\\Temp\\*","*powershell*","*cmd.exe /c*","*rundll32*","*-enc*","\\\\*")
+    | table _time host ServiceName ImagePath ServiceType StartType AccountName
+  sentinel_kql: |
+    Event
+    | where EventID == 7045 and Source == "Service Control Manager"
+    | extend ImagePath = extract("ImagePath\\\">([^<]+)", 1, EventData)
+    | where ImagePath has_any (@"\Users\", @"\AppData\", @"\ProgramData\", @"\Windows\Temp\", "powershell", "rundll32", "-enc", @"\\")
+    | project TimeGenerated, Computer, ImagePath, EventData

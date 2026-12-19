@@ -1,0 +1,70 @@
+# Approved tool inventory.
+#
+# Referenced by rules under the dual-use tooling standard in
+# docs/03-detection-engineering-standards.md section 7. The standard is that detections
+# alert on tooling OUTSIDE this inventory rather than attempting to characterise malicious
+# use of tooling inside it, and that a second rule detects anomalous use of tooling that
+# is inside it.
+#
+# Adding an entry here is a security decision, not an operational convenience. Observing a
+# tool in the estate is the alert, not the justification for adding it.
+
+remote_access:
+  # Exactly one RMM product is permitted by policy. Every other product in the detection
+  # list is legitimate software; that is precisely why the boundary is the inventory
+  # rather than the product's reputation.
+  - name: ScreenConnect
+    binaries: ["ScreenConnect.ClientService.exe"]
+    signer: "ConnectWise, LLC"
+    deployed_by: "intune"
+    expected_hosts: "all managed endpoints"
+    owner: "service-desk"
+    reviewed: 2026-08-01
+
+deployment:
+  - name: Microsoft Intune
+    binaries: ["IntuneManagementExtension.exe"]
+    signer: "Microsoft Corporation"
+    install_path: 'C:\Program Files (x86)\Microsoft Intune Management Extension\'
+    owner: "endpoint-engineering"
+    reviewed: 2026-08-01
+  - name: PDQ Deploy
+    binaries: ["PDQDeployRunner.exe"]
+    signer: "PDQ.com Corporation"
+    owner: "endpoint-engineering"
+    reviewed: 2026-08-01
+
+backup:
+  - name: Veeam Backup
+    binaries: ["VeeamAgent.exe", "VeeamGuestHelper.exe"]
+    signer: "Veeam Software Group GmbH"
+    install_path: 'C:\Program Files\Veeam\'
+    # Note: the backup service account is NOT excluded from credential-access detections.
+    # A stolen backup credential is one of the most valuable in the estate.
+    owner: "infrastructure"
+    reviewed: 2026-08-01
+
+vulnerability_scanning:
+  - name: Enterprise scanner
+    service_account: "svc-vulnscan"
+    source_ranges: ["10.20.30.0/24"]
+    # Excluded from LSASS access detection only when BOTH the account and the source range
+    # match, and only during attested scan windows.
+    owner: "security-engineering"
+    reviewed: 2026-08-01
+
+external_testing:
+  # Time-bounded. An expired entry must not silently continue to suppress alerts.
+  - engagement: "Q3 2026 external penetration test"
+    source_addresses: ["203.0.113.0/28"]
+    valid_from: 2026-07-01
+    valid_to: 2026-07-14
+    owner: "security-engineering"
+
+forbidden_exclusions:
+  # Recorded here so the constraint travels with the data rather than living only in a
+  # reviewer's memory.
+  - "Do not add an RMM product to remote_access because it was observed in the estate."
+  - "Do not exclude a service account independently of its expected source host."
+  - "Do not exclude a signer without also constraining the install path."
+  - "Do not leave an external_testing entry in place after valid_to."

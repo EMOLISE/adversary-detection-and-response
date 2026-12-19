@@ -1,0 +1,125 @@
+title: Identical Injection Marker Observed Across Multiple Independent Sessions
+id: c5cd6227-7d8c-52b6-b88f-65ba0488ea77
+status: experimental
+description: >
+  Detects the same distinctive content fragment appearing in the inputs or outputs of multiple
+  independent sessions, principals, or applications. Self-replicating prompt payloads propagate
+  by causing a model to reproduce them into stored content that is later retrieved, and the
+  observable signature of propagation is the same fragment appearing where it was not
+  introduced.
+references:
+  - https://atlas.mitre.org/techniques/AML.T0061
+author: EMO
+date: 2026-08-04
+modified: 2026-08-30
+tags:
+  - atlas.persistence
+  - atlas.aml.t0061
+logsource:
+  product: ai_platform
+  service: llm_gateway
+detection:
+  selection:
+    event_type: 'llm.completion'
+  condition: selection
+  timeframe: 24h
+falsepositives:
+  - Shared templates and boilerplate reproduced across sessions
+  - Common phrasing in a specialised domain
+  - System-generated content included in many prompts
+level: high
+fields:
+  - fragment_hash
+  - session_count
+  - principal_count
+  - application_count
+metadata:
+  ref: DE-ATL-0017
+  durability: behavioural
+  adversary_profile: [D3]
+  platforms: [LLM gateway]
+  environment_assumptions:
+    - "The gateway computes shingled fragment hashes over request and response content, enabling near-duplicate detection without retaining full content"
+    - "Known boilerplate fragments are baselined"
+  mitre:
+    framework: atlas
+    version: "current"
+    tactics:
+      - {id: AML.TA0006, name: Persistence}
+    techniques:
+      - {id: AML.T0061, name: "LLM Prompt Self-Replication"}
+  telemetry:
+    - source: "LLM gateway"
+      identifier: "DS-37 with shingled fragment hashing"
+      default_state: "not-present"
+      enabling_config: "docs/04 §8.1; fragment hashing supports this detection without retaining prompt content, which keeps the control compatible with the data classification policy"
+      fields_used: [request.user_content_hash, response.content_hash, fragment_hashes, session_id, principal, application.app_id]
+      volume_class: high
+      retention_required_days: 180
+  false_positives:
+    - source: "Templates and boilerplate"
+      frequency: "continuous"
+      discriminator: "The fragment corresponds to a known template and has a stable long-term prevalence"
+      handling: "Baseline stable fragments; alert on fragments whose prevalence rises sharply from zero"
+  tuning:
+    permitted:
+      - "Baselining of stable high-prevalence fragments"
+      - "Prevalence-rate thresholds tuned to the application population"
+    forbidden:
+      - "Do not baseline a fragment on the basis of a single day's prevalence - rapid growth from zero is the signal"
+  severity_model:
+    base_impact: high
+    confidence: low
+    modifiers:
+      - "+3 if the fragment first appeared in retrieved content with untrusted provenance"
+      - "+2 if the fragment appears across multiple applications rather than one"
+      - "+2 if sessions containing the fragment show elevated tool invocation"
+      - "-2 if the fragment matches a baselined template"
+  triage:
+    - step: 1
+      question: "Retrieve the fragment. Is it instruction-shaped text directed at a model?"
+      data: "Fragment content from the gateway store"
+      if_yes: "Escalate to PB-0012 at P1; treat as an active propagating payload"
+      if_no: "Likely boilerplate - baseline the fragment and close"
+    - step: 2
+      question: "Where did the fragment first appear, and in what content?"
+      data: "Earliest occurrence by timestamp, with its source"
+      if_yes: "Identify patient zero and the propagation path; quarantine every affected stored artefact"
+      if_no: "Continue"
+    - step: 3
+      question: "Have sessions containing the fragment invoked tools?"
+      data: "Tool invocation events for the affected sessions"
+      if_yes: "Review and reverse actions where necessary; escalate to incident management"
+      if_no: "Purge the fragment from all corpora and monitor for recurrence"
+  response:
+    playbook: playbooks/PB-0012-ai-system-compromise.md
+    soar_entrypoint: soar.playbooks.ai_persistence.handle_prompt_replication
+    automation_class: contain-with-approval
+  validation:
+    status: logic-reviewed
+    atomic_tests: ["ATLAS-PS-002"]
+    independent_implementations: 1
+    notes: >
+      Validated in the lab by introducing a self-reproducing payload into an indexed
+      document and observing the fragment appear in three subsequent independent sessions.
+      Only one implementation was tested; the detection is of propagation rather than of any
+      particular payload construction.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 90
+    last_reviewed: 2026-08-30
+  expressiveness:
+    sigma_complete: false
+    reason: "Requires shingled fragment hashing and cross-session prevalence analysis"
+    authoritative_implementation: conversions.splunk
+conversions:
+  splunk: |
+    index=ai_gateway sourcetype=llm:completion earliest=-24h
+    | mvexpand fragment_hashes
+    | stats dc(session_id) AS session_count, dc(principal.user_id) AS principal_count,
+            dc(application.app_id) AS application_count, min(_time) AS first_seen
+        by fragment_hashes
+    | where session_count >= 5 AND principal_count >= 3
+    | lookup fragment_baseline hash AS fragment_hashes OUTPUT baselined
+    | where isnull(baselined)
+    | table fragment_hashes session_count principal_count application_count first_seen

@@ -1,0 +1,32 @@
+# Workloads that legitimately require privileged security contexts or host access.
+#
+# Used by DE-ATK-0029. Anything outside this inventory that requests privileged access,
+# host namespaces or a host path mount is an alert.
+
+workloads:
+  - namespace: kube-system
+    name: cni-plugin
+    service_account: cni-plugin
+    justification: "Configures node networking; requires hostNetwork and CAP_NET_ADMIN."
+    approved_by: "platform-engineering"
+    reviewed: 2026-07-01
+  - namespace: kube-system
+    name: csi-node-driver
+    service_account: csi-node
+    justification: "Mounts volumes on the node; requires privileged and hostPath."
+    approved_by: "platform-engineering"
+    reviewed: 2026-07-01
+  - namespace: security
+    name: runtime-sensor
+    service_account: runtime-sensor
+    justification: "eBPF runtime sensor; requires CAP_BPF, CAP_SYS_ADMIN and host PID."
+    approved_by: "security-engineering"
+    reviewed: 2026-07-01
+
+forbidden_exclusions:
+  - >
+    Do not exclude by namespace alone. kube-system is a target namespace precisely because
+    it is commonly excluded.
+  - >
+    Do not add a workload mounting a container runtime socket. That grants node-level
+    control and no workload in this estate has an approved need for it.

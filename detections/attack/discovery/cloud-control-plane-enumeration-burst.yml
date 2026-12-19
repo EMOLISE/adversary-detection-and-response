@@ -1,0 +1,135 @@
+title: Burst of Cloud Control Plane Enumeration Calls by a Single Identity
+id: fb7c4dac-54c9-583d-b5b5-59a80701c865
+status: experimental
+description: >
+  Detects an identity issuing a large number of distinct read-only enumeration API calls
+  across multiple cloud services in a short window. Adversaries who obtain cloud credentials
+  enumerate broadly before acting, and the breadth across service boundaries distinguishes
+  this from an application performing its normal narrow set of reads.
+references:
+  - https://attack.mitre.org/techniques/T1580/
+  - https://attack.mitre.org/techniques/T1526/
+author: EMO
+date: 2026-07-17
+modified: 2026-08-30
+tags:
+  - attack.discovery
+  - attack.t1580
+  - attack.t1526
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventName|startswith:
+      - 'List'
+      - 'Describe'
+      - 'Get'
+    readOnly: 'true'
+  condition: selection
+  timeframe: 15m
+falsepositives:
+  - Cloud security posture management tools performing scheduled scans
+  - Cost management and inventory tooling
+  - Infrastructure-as-code plan operations reading current state
+level: medium
+fields:
+  - userIdentity.arn
+  - eventName
+  - eventSource
+  - sourceIPAddress
+  - userAgent
+metadata:
+  ref: DE-ATK-0050
+  durability: behavioural
+  adversary_profile: [A, B]
+  platforms: [AWS, Azure, GCP]
+  environment_assumptions:
+    - "Management event logging is complete across accounts"
+    - "Posture management and inventory tool identities are inventoried"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0007, name: Discovery}
+    techniques:
+      - {id: T1580, name: "Cloud Infrastructure Discovery"}
+      - {id: T1526, name: "Cloud Service Discovery"}
+  telemetry:
+    - source: "AWS CloudTrail"
+      identifier: "Read-only management events"
+      default_state: "enabled"
+      enabling_config: "docs/04 §5.1"
+      fields_used: [eventName, eventSource, userIdentity, sourceIPAddress, userAgent, errorCode]
+      volume_class: very-high
+      retention_required_days: 365
+  false_positives:
+    - source: "Posture management scanning"
+      frequency: "hourly"
+      discriminator: "Identity is the scanner role, the user agent identifies the product, and the pattern repeats on a schedule"
+      handling: "Exclude by role ARN plus user agent; a scanner role used with a different user agent must still alert"
+    - source: "Infrastructure-as-code plan runs"
+      frequency: "hourly"
+      discriminator: "Pipeline role with the provisioning tool user agent, followed by write operations matching a plan"
+      handling: "Exclude by role plus user agent plus source network"
+  tuning:
+    permitted:
+      - "Exclusion by the triple of role ARN, user agent, and source network for attested tooling"
+    forbidden:
+      - "Do not exclude a role by ARN alone"
+      - "Do not exclude failed calls - access-denied responses during enumeration are a strong signal of an identity probing its own boundaries"
+  severity_model:
+    base_impact: medium
+    confidence: medium
+    modifiers:
+      - "+2 if a substantial proportion of calls returned AccessDenied, indicating boundary probing"
+      - "+1 if the identity is a user rather than a role"
+      - "+1 if the source IP is outside known corporate and pipeline networks"
+      - "+1 if IAM, secrets, and storage services are all enumerated"
+  triage:
+    - step: 1
+      question: "Is the identity an attested tool, verified by role, user agent, and source network together?"
+      data: "userIdentity.arn, userAgent, sourceIPAddress, tool inventory"
+      if_yes: "Close as FP-PostureTooling"
+      if_no: "Continue"
+    - step: 2
+      question: "What proportion of the calls returned AccessDenied?"
+      data: "errorCode distribution for the identity in the window"
+      if_yes: "High denial rate indicates an identity exploring unfamiliar permissions - escalate to PB-0007"
+      if_no: "Continue"
+    - step: 3
+      question: "Did any write or privilege-modifying call follow?"
+      data: "Non-read-only events for the identity in the following 4 hours"
+      if_yes: "Escalate to P1 and revoke the identity's sessions"
+      if_no: "Monitor the identity for 24 hours and review its permission scope"
+  response:
+    playbook: playbooks/PB-0007-cloud-and-container-compromise.md
+    soar_entrypoint: soar.playbooks.discovery.handle_cloud_enumeration
+    automation_class: enrich
+  validation:
+    status: validated
+    atomic_tests: ["CUSTOM-DI-003"]
+    independent_implementations: 2
+    notes: >
+      Validated in a lab account by running a broad enumeration script with the CLI and by
+      performing the equivalent enumeration through the SDK from a different host.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 180
+    last_reviewed: 2026-08-30
+  expressiveness:
+    sigma_complete: false
+    reason: "Requires distinct-count aggregation across event names and services with an error-rate ratio"
+    authoritative_implementation: conversions.splunk
+conversions:
+  splunk: |
+    index=cloudtrail readOnly=true
+    | bin _time span=15m
+    | stats dc(eventName) AS distinct_calls, dc(eventSource) AS distinct_services,
+            count AS total, sum(eval(errorCode="AccessDenied")) AS denied,
+            values(eventSource) AS services by _time, userIdentity.arn, sourceIPAddress
+    | where distinct_calls >= 30 AND distinct_services >= 5
+    | eval denial_rate=round(denied/total,2)
+    | lookup attested_cloud_tools arn AS userIdentity.arn OUTPUT attested
+    | where isnull(attested)
+    | table _time userIdentity.arn sourceIPAddress distinct_calls distinct_services denial_rate services

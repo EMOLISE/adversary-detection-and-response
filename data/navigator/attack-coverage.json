@@ -1,0 +1,2359 @@
+{
+  "name": "Detection Portfolio Coverage \u2014 ATTACK",
+  "versions": {
+    "attack": "19",
+    "navigator": "5.1.0",
+    "layer": "4.5"
+  },
+  "domain": "enterprise-attack",
+  "description": "Coverage generated from rule metadata by tools/coverage_matrix.py. Score combines rule count, durability, validation rigour and telemetry readiness; see the docstring in that file for the weighting.",
+  "filters": {
+    "platforms": [
+      "AWS",
+      "Active Directory",
+      "Agent runtime",
+      "Azure",
+      "Container",
+      "Entra ID",
+      "Exchange",
+      "File shares",
+      "GCP",
+      "GitHub",
+      "Kubernetes",
+      "LLM gateway",
+      "Linux",
+      "M365",
+      "MLOps",
+      "Model serving",
+      "Network",
+      "Okta",
+      "RAG pipeline",
+      "VPN",
+      "Windows",
+      "macOS"
+    ]
+  },
+  "sorting": 0,
+  "layout": {
+    "layout": "side",
+    "showID": true,
+    "showName": true
+  },
+  "hideDisabled": false,
+  "techniques": [
+    {
+      "techniqueID": "T1003.001",
+      "score": 55,
+      "color": "",
+      "comment": "DE-ATK-0042: LSASS Process Access With Credential-Dumping Access Rights From an Unexpected Image\ntelemetry: Sysmon (not-installed)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "technique"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1003.002",
+      "score": 55,
+      "color": "",
+      "comment": "DE-ATK-0045: Extraction of NTDS.dit or Registry Credential Hives\ntelemetry: Sysmon / Windows Security (disabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "technique"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1003.003",
+      "score": 55,
+      "color": "",
+      "comment": "DE-ATK-0045: Extraction of NTDS.dit or Registry Credential Hives\ntelemetry: Sysmon / Windows Security (disabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "technique"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1003.006",
+      "score": 55,
+      "color": "",
+      "comment": "DE-ATK-0043: Directory Replication Rights Exercised by a Principal That Is Not a Domain Controller\ntelemetry: Windows Security log (domain controllers) (disabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1005",
+      "score": 50,
+      "color": "",
+      "comment": "DE-ATK-0058: File Access Volume Substantially Exceeding the Principal's Role Baseline\ntelemetry: GitHub Enterprise audit log (enabled), Microsoft 365 unified audit log (enabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "logic-reviewed"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1016",
+      "score": 65,
+      "color": "",
+      "comment": "DE-ATK-0048: Burst of Host and Domain Discovery Commands From a Single Process Ancestry\ntelemetry: Sysmon / auditd (partial)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1018",
+      "score": 75,
+      "color": "",
+      "comment": "DE-ATK-0048: Burst of Host and Domain Discovery Commands From a Single Process Ancestry\nDE-ATK-0049: Bulk LDAP Directory Enumeration Consistent With Attack Path Mapping\ntelemetry: Active Directory Diagnostics (disabled), Sysmon / auditd (partial)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "2"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1021.001",
+      "score": 50,
+      "color": "",
+      "comment": "DE-ATK-0055: RDP Session Established to a Host the Account Has Never Accessed\ntelemetry: Windows Security (enabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "logic-reviewed"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1021.002",
+      "score": 55,
+      "color": "",
+      "comment": "DE-ATK-0052: Remote Service Execution Following Administrative Share Access\ntelemetry: Windows Security (disabled), Windows System (enabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1021.006",
+      "score": 55,
+      "color": "",
+      "comment": "DE-ATK-0053: WinRM or WMI Remote Execution Originating From a Workstation\ntelemetry: Sysmon (not-installed), Windows Security (enabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1021.007",
+      "score": 65,
+      "color": "",
+      "comment": "DE-ATK-0054: Anomalous Cross-Account Role Assumption in AWS\ntelemetry: AWS CloudTrail (enabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1027",
+      "score": 55,
+      "color": "",
+      "comment": "DE-ATK-0012: PowerShell Invoked With Encoded, Compressed, or Execution-Policy-Bypassing Arguments\ntelemetry: Sysmon / Windows Security (disabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "technique"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1036.003",
+      "score": 50,
+      "color": "",
+      "comment": "DE-ATK-0033: System Binary Name Executed From a Directory Outside System32 or SysWOW64\ntelemetry: Sysmon (not-installed)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "technique"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1036.005",
+      "score": 50,
+      "color": "",
+      "comment": "DE-ATK-0033: System Binary Name Executed From a Directory Outside System32 or SysWOW64\ntelemetry: Sysmon (not-installed)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "technique"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1047",
+      "score": 70,
+      "color": "",
+      "comment": "DE-ATK-0014: Process Creation via WMI Win32_Process Create\nDE-ATK-0053: WinRM or WMI Remote Execution Originating From a Workstation\ntelemetry: Sysmon (not-installed), Windows Security (disabled), Windows Security (enabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "2"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural, technique"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1048",
+      "score": 65,
+      "color": "",
+      "comment": "DE-ATK-0063: Bulk Outbound Transfer to Personal Cloud Storage or File Transfer Utility\ntelemetry: Proxy (enabled), Sysmon / auditd (partial)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1053.005",
+      "score": 60,
+      "color": "",
+      "comment": "DE-ATK-0018: Scheduled Task Created and Immediately Executed Referencing a User-Writable Path\ntelemetry: Windows Security (partial)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "technique"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1053.006",
+      "score": 55,
+      "color": "",
+      "comment": "DE-ATK-0023: Linux systemd Unit or Timer Created or Modified Outside Package Management\ntelemetry: auditd (disabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1055.001",
+      "score": 55,
+      "color": "",
+      "comment": "DE-ATK-0032: Cross-Process Memory Write or Remote Thread Creation Into a Non-Related Process\ntelemetry: EDR (enabled), Sysmon (not-installed)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "technique"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1055.002",
+      "score": 55,
+      "color": "",
+      "comment": "DE-ATK-0032: Cross-Process Memory Write or Remote Thread Creation Into a Non-Related Process\ntelemetry: EDR (enabled), Sysmon (not-installed)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "technique"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1059.001",
+      "score": 90,
+      "color": "",
+      "comment": "DE-ATK-0012: PowerShell Invoked With Encoded, Compressed, or Execution-Policy-Bypassing Arguments\nDE-ATK-0013: PowerShell Script Block Containing Memory-Manipulation APIs or Download Cradles\nDE-ATK-0036: PowerShell Version 2 Engine Explicitly Requested\ntelemetry: Sysmon / Windows Security (disabled), Windows PowerShell classic log (enabled), Windows PowerShell operational log (disabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "3"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural, technique"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1059.002",
+      "score": 45,
+      "color": "",
+      "comment": "DE-ATK-0019: macOS AppleScript or Curl-to-Shell Execution From a Non-Standard Parent\ntelemetry: macOS Endpoint Security Framework via EDR (enabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "technique"
+        },
+        {
+          "name": "validation",
+          "value": "logic-reviewed"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1059.004",
+      "score": 60,
+      "color": "",
+      "comment": "DE-ATK-0016: Linux Interactive Shell With Redirected Network File Descriptor\ntelemetry: auditd (partial), eBPF sensor (not-installed)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1069.002",
+      "score": 55,
+      "color": "",
+      "comment": "DE-ATK-0049: Bulk LDAP Directory Enumeration Consistent With Attack Path Mapping\ntelemetry: Active Directory Diagnostics (disabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1070.001",
+      "score": 65,
+      "color": "",
+      "comment": "DE-ATK-0038: Security Event Log Cleared or Audit Policy Modified\ntelemetry: Windows Security log (enabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1070.002",
+      "score": 65,
+      "color": "",
+      "comment": "DE-ATK-0041: Linux Audit Daemon Stopped, Rules Removed, or Logs Truncated\ntelemetry: auditd (partial)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1070.003",
+      "score": 65,
+      "color": "",
+      "comment": "DE-ATK-0041: Linux Audit Daemon Stopped, Rules Removed, or Logs Truncated\ntelemetry: auditd (partial)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1070.006",
+      "score": 50,
+      "color": "",
+      "comment": "DE-ATK-0034: File Creation Timestamp Modified on Executable or Script Content\ntelemetry: Sysmon (not-installed)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "technique"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1071.001",
+      "score": 65,
+      "color": "",
+      "comment": "DE-ATK-0059: Periodic Outbound Connections With Low Jitter and Consistent Payload Size\ntelemetry: Proxy / egress firewall (enabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1071.004",
+      "score": 65,
+      "color": "",
+      "comment": "DE-ATK-0060: DNS Tunnelling - High Query Volume to a Single Zone With High-Entropy Subdomains\ntelemetry: DNS resolver (partial)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1074.001",
+      "score": 65,
+      "color": "",
+      "comment": "DE-ATK-0056: Large Archive Created From Multiple Source Directories and Followed by Outbound Transfer\ntelemetry: Proxy or firewall (enabled), Sysmon / auditd (partial)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1078",
+      "score": 40,
+      "color": "",
+      "comment": "DE-ATK-0007: Successful Remote Access Authentication From a Hosting or Anonymising Provider Network\ntelemetry: ASN enrichment (not-present), Entra ID (partial)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "logic-reviewed"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1082",
+      "score": 65,
+      "color": "",
+      "comment": "DE-ATK-0048: Burst of Host and Domain Discovery Commands From a Single Process Ancestry\ntelemetry: Sysmon / auditd (partial)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1087",
+      "score": 80,
+      "color": "",
+      "comment": "DE-ATK-0002: Organizational Account Enumeration Against Authentication Endpoints\nDE-ATK-0048: Burst of Host and Domain Discovery Commands From a Single Process Ancestry\ntelemetry: Entra ID (partial), Sysmon / auditd (partial)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "2"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "logic-reviewed, validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1091",
+      "score": 60,
+      "color": "",
+      "comment": "DE-ATK-0011: Executable or Script Launched From Removable Media\ntelemetry: EDR (enabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "technique"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1098.001",
+      "score": 65,
+      "color": "",
+      "comment": "DE-ATK-0025: Credential or Certificate Added to an Entra Application or Service Principal\ntelemetry: Entra ID audit log (enabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1098.003",
+      "score": 65,
+      "color": "",
+      "comment": "DE-ATK-0030: AWS Identity Privilege Expansion via Policy Attachment, Inline Policy, or Trust Modification\ntelemetry: AWS CloudTrail (enabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1098.004",
+      "score": 55,
+      "color": "",
+      "comment": "DE-ATK-0024: SSH authorized_keys Modified Outside Configuration Management\ntelemetry: auditd (disabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1098.005",
+      "score": 65,
+      "color": "",
+      "comment": "DE-ATK-0009: Authentication Method or Device Registered Immediately After an Anomalous Sign-In\ntelemetry: Entra ID audit log (enabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1102",
+      "score": 55,
+      "color": "",
+      "comment": "DE-ATK-0062: Non-Browser Process Communicating With a Collaboration or Code-Hosting Service API\ntelemetry: Sysmon (not-installed)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1105",
+      "score": 45,
+      "color": "",
+      "comment": "DE-ATK-0019: macOS AppleScript or Curl-to-Shell Execution From a Non-Standard Parent\ntelemetry: macOS Endpoint Security Framework via EDR (enabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "technique"
+        },
+        {
+          "name": "validation",
+          "value": "logic-reviewed"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1110.003",
+      "score": 65,
+      "color": "",
+      "comment": "DE-ATK-0047: Password Spray - Few Attempts Against Many Distinct Principals From a Small Source Set\ntelemetry: Entra ID (enabled), Windows Security (domain controllers) (enabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1114.002",
+      "score": 80,
+      "color": "",
+      "comment": "DE-ATK-0057: Mailbox Forwarding, Inbox Rule, or Delegation Configured Toward an External Recipient\nDE-ATK-0064: Bulk Export of Mailbox, SharePoint, or Source Repository Content\ntelemetry: GitHub Enterprise audit log (partial), Microsoft 365 unified audit log (enabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "2"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1114.003",
+      "score": 65,
+      "color": "",
+      "comment": "DE-ATK-0057: Mailbox Forwarding, Inbox Rule, or Delegation Configured Toward an External Recipient\ntelemetry: Microsoft 365 unified audit log (enabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1133",
+      "score": 40,
+      "color": "",
+      "comment": "DE-ATK-0007: Successful Remote Access Authentication From a Hosting or Anonymising Provider Network\ntelemetry: ASN enrichment (not-present), Entra ID (partial)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "logic-reviewed"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1134.001",
+      "score": 38,
+      "color": "",
+      "comment": "DE-ATK-0031: Access Token Manipulation via Named Pipe Impersonation or Process Token Theft\ntelemetry: Sysmon (not-installed)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "tool"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1134.002",
+      "score": 38,
+      "color": "",
+      "comment": "DE-ATK-0031: Access Token Manipulation via Named Pipe Impersonation or Process Token Theft\ntelemetry: Sysmon (not-installed)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "tool"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1190",
+      "score": 70,
+      "color": "",
+      "comment": "DE-ATK-0005: Internet-Facing Web Server Process Spawning a Command Interpreter\ntelemetry: Sysmon / EDR / auditd (partial)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1200",
+      "score": 60,
+      "color": "",
+      "comment": "DE-ATK-0011: Executable or Script Launched From Removable Media\ntelemetry: EDR (enabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "technique"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1204.002",
+      "score": 60,
+      "color": "",
+      "comment": "DE-ATK-0006: Office Application Spawning a Script Interpreter or LOLBin\ntelemetry: Sysmon (not-installed)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1213",
+      "score": 50,
+      "color": "",
+      "comment": "DE-ATK-0058: File Access Volume Substantially Exceeding the Principal's Role Baseline\ntelemetry: GitHub Enterprise audit log (enabled), Microsoft 365 unified audit log (enabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "logic-reviewed"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1218.005",
+      "score": 55,
+      "color": "",
+      "comment": "DE-ATK-0015: Signed Binary Proxy Execution via rundll32, regsvr32, or mshta With Remote or Script Payload\ntelemetry: Sysmon (not-installed)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "technique"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1218.010",
+      "score": 55,
+      "color": "",
+      "comment": "DE-ATK-0015: Signed Binary Proxy Execution via rundll32, regsvr32, or mshta With Remote or Script Payload\ntelemetry: Sysmon (not-installed)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "technique"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1218.011",
+      "score": 55,
+      "color": "",
+      "comment": "DE-ATK-0015: Signed Binary Proxy Execution via rundll32, regsvr32, or mshta With Remote or Script Payload\ntelemetry: Sysmon (not-installed)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "technique"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1219",
+      "score": 38,
+      "color": "",
+      "comment": "DE-ATK-0061: Remote Monitoring and Management Tool Outside the Approved Inventory\ntelemetry: Proxy (enabled), Sysmon / EDR (not-installed)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "tool"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1482",
+      "score": 55,
+      "color": "",
+      "comment": "DE-ATK-0049: Bulk LDAP Directory Enumeration Consistent With Attack Path Mapping\ntelemetry: Active Directory Diagnostics (disabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1485",
+      "score": 65,
+      "color": "",
+      "comment": "DE-ATK-0067: Backup Repository, Job, or Retention Policy Deleted or Modified\ntelemetry: AWS CloudTrail (enabled), Backup platform audit log (partial)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1486",
+      "score": 65,
+      "color": "",
+      "comment": "DE-ATK-0066: Mass File Modification With Extension Change and Ransom Note Creation\ntelemetry: Sysmon / EDR (partial)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1490",
+      "score": 80,
+      "color": "",
+      "comment": "DE-ATK-0065: Volume Shadow Copy Deletion, Backup Catalog Removal, or Boot Recovery Disablement\nDE-ATK-0067: Backup Repository, Job, or Retention Policy Deleted or Modified\ntelemetry: AWS CloudTrail (enabled), Backup platform audit log (partial), Sysmon / Windows Security (disabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "2"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1505.003",
+      "score": 85,
+      "color": "",
+      "comment": "DE-ATK-0005: Internet-Facing Web Server Process Spawning a Command Interpreter\nDE-ATK-0026: Server-Side Executable Content Written to a Web Root by the Web Server Process\ntelemetry: Sysmon / EDR / auditd (partial)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "2"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1526",
+      "score": 65,
+      "color": "",
+      "comment": "DE-ATK-0050: Burst of Cloud Control Plane Enumeration Calls by a Single Identity\ntelemetry: AWS CloudTrail (enabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1528",
+      "score": 65,
+      "color": "",
+      "comment": "DE-ATK-0010: User Consent Granted to a Third-Party Application Requesting High-Privilege Mail or File Scopes\ntelemetry: Entra ID audit log (enabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1543.002",
+      "score": 55,
+      "color": "",
+      "comment": "DE-ATK-0023: Linux systemd Unit or Timer Created or Modified Outside Package Management\ntelemetry: auditd (disabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1543.003",
+      "score": 55,
+      "color": "",
+      "comment": "DE-ATK-0022: Windows Service Installed With an Image Path in a User-Writable Directory or Invoking an Interpreter\ntelemetry: Windows Security (disabled), Windows System log (enabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "technique"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1546.003",
+      "score": 55,
+      "color": "",
+      "comment": "DE-ATK-0021: WMI Permanent Event Subscription Created\ntelemetry: Sysmon (not-installed)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1547.001",
+      "score": 55,
+      "color": "",
+      "comment": "DE-ATK-0020: Autorun Registry Value Created Referencing a User-Writable or Interpreter Path\ntelemetry: Sysmon (not-installed)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "technique"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1548.001",
+      "score": 60,
+      "color": "",
+      "comment": "DE-ATK-0028: Linux Privilege Escalation via sudo or SUID Binary Shell Escape\ntelemetry: auditd (partial)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "technique"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1548.002",
+      "score": 50,
+      "color": "",
+      "comment": "DE-ATK-0027: UAC Bypass via Registry Hijack of an Auto-Elevating Binary\ntelemetry: Sysmon (not-installed)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "technique"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1548.003",
+      "score": 60,
+      "color": "",
+      "comment": "DE-ATK-0028: Linux Privilege Escalation via sudo or SUID Binary Shell Escape\ntelemetry: auditd (partial)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "technique"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1550.001",
+      "score": 65,
+      "color": "",
+      "comment": "DE-ATK-0054: Anomalous Cross-Account Role Assumption in AWS\ntelemetry: AWS CloudTrail (enabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1552.005",
+      "score": 65,
+      "color": "",
+      "comment": "DE-ATK-0046: Cloud Instance Metadata Service Credential Retrieval by an Unexpected Process or Source\ntelemetry: AWS CloudTrail (enabled), Host process telemetry (partial)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1552.007",
+      "score": 55,
+      "color": "",
+      "comment": "DE-ATK-0051: Enumeration of Kubernetes Secrets, Service Accounts, and RBAC Bindings\ntelemetry: Kubernetes API server audit log (disabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1556.006",
+      "score": 65,
+      "color": "",
+      "comment": "DE-ATK-0009: Authentication Method or Device Registered Immediately After an Anomalous Sign-In\ntelemetry: Entra ID audit log (enabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1558.003",
+      "score": 65,
+      "color": "",
+      "comment": "DE-ATK-0044: Anomalous Volume of Kerberos Service Ticket Requests by a Single Principal\ntelemetry: Windows Security log (domain controllers) (partial)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1560.001",
+      "score": 65,
+      "color": "",
+      "comment": "DE-ATK-0056: Large Archive Created From Multiple Source Directories and Followed by Outbound Transfer\ntelemetry: Proxy or firewall (enabled), Sysmon / auditd (partial)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1562.001",
+      "score": 60,
+      "color": "",
+      "comment": "DE-ATK-0037: Endpoint Security Service Stopped, Disabled, or Its Driver Unloaded\ntelemetry: EDR (enabled), Sysmon / Windows Security (disabled), Windows System log (enabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1562.002",
+      "score": 65,
+      "color": "",
+      "comment": "DE-ATK-0038: Security Event Log Cleared or Audit Policy Modified\ntelemetry: Windows Security log (enabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1562.004",
+      "score": 60,
+      "color": "",
+      "comment": "DE-ATK-0039: Host Firewall Disabled or Rule Set Flushed\ntelemetry: Sysmon / auditd (partial)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "technique"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1562.008",
+      "score": 65,
+      "color": "",
+      "comment": "DE-ATK-0040: Cloud Audit Logging Disabled, Deleted, or Its Event Selectors Narrowed\ntelemetry: AWS CloudTrail (enabled), Azure Activity log (enabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1562.010",
+      "score": 55,
+      "color": "",
+      "comment": "DE-ATK-0036: PowerShell Version 2 Engine Explicitly Requested\ntelemetry: Sysmon / Windows Security (disabled), Windows PowerShell classic log (enabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1562.012",
+      "score": 65,
+      "color": "",
+      "comment": "DE-ATK-0041: Linux Audit Daemon Stopped, Rules Removed, or Logs Truncated\ntelemetry: auditd (partial)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1564.004",
+      "score": 50,
+      "color": "",
+      "comment": "DE-ATK-0035: Executable Content Written To or Executed From an NTFS Alternate Data Stream\ntelemetry: Sysmon (not-installed)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "technique"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1564.008",
+      "score": 65,
+      "color": "",
+      "comment": "DE-ATK-0057: Mailbox Forwarding, Inbox Rule, or Delegation Configured Toward an External Recipient\ntelemetry: Microsoft 365 unified audit log (enabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1566.001",
+      "score": 60,
+      "color": "",
+      "comment": "DE-ATK-0006: Office Application Spawning a Script Interpreter or LOLBin\ntelemetry: Sysmon (not-installed)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1566.002",
+      "score": 65,
+      "color": "",
+      "comment": "DE-ATK-0010: User Consent Granted to a Third-Party Application Requesting High-Privilege Mail or File Scopes\ntelemetry: Entra ID audit log (enabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1567",
+      "score": 65,
+      "color": "",
+      "comment": "DE-ATK-0064: Bulk Export of Mailbox, SharePoint, or Source Repository Content\ntelemetry: GitHub Enterprise audit log (partial), Microsoft 365 unified audit log (enabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1567.002",
+      "score": 65,
+      "color": "",
+      "comment": "DE-ATK-0063: Bulk Outbound Transfer to Personal Cloud Storage or File Transfer Utility\ntelemetry: Proxy (enabled), Sysmon / auditd (partial)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1569.002",
+      "score": 55,
+      "color": "",
+      "comment": "DE-ATK-0022: Windows Service Installed With an Image Path in a User-Writable Directory or Invoking an Interpreter\ntelemetry: Windows Security (disabled), Windows System log (enabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "technique"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1570",
+      "score": 55,
+      "color": "",
+      "comment": "DE-ATK-0052: Remote Service Execution Following Administrative Share Access\ntelemetry: Windows Security (disabled), Windows System (enabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1572",
+      "score": 65,
+      "color": "",
+      "comment": "DE-ATK-0060: DNS Tunnelling - High Query Volume to a Single Zone With High-Entropy Subdomains\ntelemetry: DNS resolver (partial)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1573",
+      "score": 65,
+      "color": "",
+      "comment": "DE-ATK-0059: Periodic Outbound Connections With Low Jitter and Consistent Payload Size\ntelemetry: Proxy / egress firewall (enabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1580",
+      "score": 65,
+      "color": "",
+      "comment": "DE-ATK-0050: Burst of Cloud Control Plane Enumeration Calls by a Single Identity\ntelemetry: AWS CloudTrail (enabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1583.001",
+      "score": 55,
+      "color": "",
+      "comment": "DE-ATK-0003: Internal Resolution of a Newly Registered Domain Lexically Similar to a Corporate Domain\ntelemetry: DNS resolver (partial), Domain enrichment (not-present)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1584.001",
+      "score": 55,
+      "color": "",
+      "comment": "DE-ATK-0003: Internal Resolution of a Newly Registered Domain Lexically Similar to a Corporate Domain\ntelemetry: DNS resolver (partial), Domain enrichment (not-present)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1587.002",
+      "score": 55,
+      "color": "",
+      "comment": "DE-ATK-0004: Execution of a Binary Signed by a Code-Signing Certificate Never Previously Observed in the Estate\ntelemetry: Sysmon (not-installed)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1588.003",
+      "score": 55,
+      "color": "",
+      "comment": "DE-ATK-0004: Execution of a Binary Signed by a Code-Signing Certificate Never Previously Observed in the Estate\ntelemetry: Sysmon (not-installed)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1589.002",
+      "score": 50,
+      "color": "",
+      "comment": "DE-ATK-0002: Organizational Account Enumeration Against Authentication Endpoints\ntelemetry: Entra ID (partial)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "logic-reviewed"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1590",
+      "score": 50,
+      "color": "",
+      "comment": "DE-ATK-0001: External Scanning of Internet-Facing Assets Followed by Authentication Attempts From the Same Source\ntelemetry: Perimeter firewall (enabled), Remote access / reverse proxy authentication (enabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "logic-reviewed"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1595.002",
+      "score": 50,
+      "color": "",
+      "comment": "DE-ATK-0001: External Scanning of Internet-Facing Assets Followed by Authentication Attempts From the Same Source\ntelemetry: Perimeter firewall (enabled), Remote access / reverse proxy authentication (enabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "logic-reviewed"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1609",
+      "score": 55,
+      "color": "",
+      "comment": "DE-ATK-0017: Interactive Exec Into a Production Kubernetes Workload\ntelemetry: Kubernetes API server (disabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1611",
+      "score": 55,
+      "color": "",
+      "comment": "DE-ATK-0029: Kubernetes Workload Created With Privileged Security Context or Host Path Mount\ntelemetry: Kubernetes API server audit log (disabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1613",
+      "score": 55,
+      "color": "",
+      "comment": "DE-ATK-0051: Enumeration of Kubernetes Secrets, Service Accounts, and RBAC Bindings\ntelemetry: Kubernetes API server audit log (disabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1620",
+      "score": 50,
+      "color": "",
+      "comment": "DE-ATK-0013: PowerShell Script Block Containing Memory-Manipulation APIs or Download Cradles\ntelemetry: Windows PowerShell operational log (disabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "technique"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    },
+    {
+      "techniqueID": "T1621",
+      "score": 65,
+      "color": "",
+      "comment": "DE-ATK-0008: Repeated MFA Push Denials Followed by an Approval for the Same Principal\ntelemetry: Entra ID (enabled)",
+      "enabled": true,
+      "metadata": [
+        {
+          "name": "rules",
+          "value": "1"
+        },
+        {
+          "name": "durability",
+          "value": "behavioural"
+        },
+        {
+          "name": "validation",
+          "value": "validated"
+        }
+      ],
+      "showSubtechniques": true
+    }
+  ],
+  "gradient": {
+    "colors": [
+      "#ff6666",
+      "#ffe766",
+      "#8ec843"
+    ],
+    "minValue": 0,
+    "maxValue": 100
+  },
+  "legendItems": [
+    {
+      "label": "0-40 thin or telemetry-blocked",
+      "color": "#ff6666"
+    },
+    {
+      "label": "41-70 partial",
+      "color": "#ffe766"
+    },
+    {
+      "label": "71-100 solid",
+      "color": "#8ec843"
+    }
+  ],
+  "showTacticRowBackground": true,
+  "tacticRowBackground": "#dddddd",
+  "selectTechniquesAcrossTactics": true
+}

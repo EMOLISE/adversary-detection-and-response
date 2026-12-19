@@ -1,0 +1,151 @@
+title: Remote Monitoring and Management Tool Outside the Approved Inventory
+id: 4e336a3b-3c73-5068-9f2e-cd8110f4ef7a
+status: experimental
+description: >
+  Detects installation, execution, or network activity of remote monitoring and management
+  software that is not in the organisation's approved-tool inventory. RMM tools give
+  adversaries fully featured, signed, and network-tolerated remote access, and their use as
+  an intrusion tool is now routine. The detection is an inventory-boundary test rather than
+  an attempt to characterise malicious use of an otherwise legitimate tool.
+references:
+  - https://attack.mitre.org/techniques/T1219/
+author: EMO
+date: 2026-07-23
+modified: 2026-08-30
+tags:
+  - attack.command-and-control
+  - attack.t1219
+logsource:
+  category: process_creation
+detection:
+  selection_images:
+    OriginalFileName:
+      - 'AnyDesk.exe'
+      - 'TeamViewer.exe'
+      - 'ScreenConnect.ClientService.exe'
+      - 'ConnectWiseControl.Client.exe'
+      - 'atera_agent.exe'
+      - 'SplashtopStreamer.exe'
+      - 'ninjarmm-agent.exe'
+      - 'GoToAssist.exe'
+      - 'rustdesk.exe'
+      - 'Supremo.exe'
+      - 'AteraAgent.exe'
+      - 'LogMeIn.exe'
+      - 'dwagent.exe'
+      - 'PocketController.exe'
+  selection_paths:
+    Image|contains:
+      - '\AnyDesk\'
+      - '\TeamViewer\'
+      - '\ScreenConnect\'
+      - '\RustDesk\'
+      - '\Atera\'
+  condition: selection_images or selection_paths
+falsepositives:
+  - Approved RMM tooling used by the service desk
+  - Vendor support sessions conducted with authorisation
+  - Software evaluation by IT
+level: high
+fields:
+  - Image
+  - OriginalFileName
+  - CommandLine
+  - User
+  - ComputerName
+metadata:
+  ref: DE-ATK-0061
+  durability: tool
+  adversary_profile: [A]
+  platforms: [Windows, macOS]
+  environment_assumptions:
+    - "An approved-tool inventory exists at data/approved_tools.yml and is authoritative"
+    - "Only the approved RMM product is permitted by policy"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0011, name: Command and Control}
+    techniques:
+      - {id: T1219, name: "Remote Access Software"}
+  telemetry:
+    - source: "Sysmon / EDR"
+      identifier: "Process creation with OriginalFileName"
+      default_state: "not-installed"
+      enabling_config: "docs/04 §3.2"
+      fields_used: [Image, OriginalFileName, CommandLine, User, Signature]
+      volume_class: high
+      retention_required_days: 180
+    - source: "Proxy"
+      identifier: "Connections to RMM vendor infrastructure"
+      default_state: "enabled"
+      enabling_config: "No configuration; maintain a destination list per vendor"
+      fields_used: [src_ip, dest_host, user_agent]
+      volume_class: very-high
+      retention_required_days: 30
+  false_positives:
+    - source: "Approved service desk tooling"
+      frequency: "continuous"
+      discriminator: "The product is the single approved RMM in the inventory and is deployed by the management platform"
+      handling: "Exclude only the approved product, and only when deployed to its expected host set"
+  tuning:
+    permitted:
+      - "Exclusion of the single approved RMM product deployed through the management platform"
+    forbidden:
+      - "Do not exclude an RMM product because it is signed and legitimate - every product in this list is signed and legitimate, which is the point"
+      - "Do not add products to the exclusion list on the basis of observing them in the estate; observation is the alert, not the justification"
+      - "Do not exclude by user, including IT staff"
+  severity_model:
+    base_impact: high
+    confidence: medium
+    modifiers:
+      - "+2 if the tool was installed within the last 24 hours"
+      - "+2 if the parent process is a browser, mail client, or archive utility"
+      - "+1 if the tool is running in unattended-access mode"
+      - "+1 if the affected host is a server"
+  triage:
+    - step: 1
+      question: "Is this the approved RMM product, deployed through the management platform?"
+      data: "data/approved_tools.yml, deployment records"
+      if_yes: "Close as FP-ApprovedRMM"
+      if_no: "Continue at high priority"
+    - step: 2
+      question: "How was it installed, and by what parent process?"
+      data: "Process ancestry, file creation for the installer"
+      if_yes: "Browser or mail client parent - treat as adversary-installed remote access; isolate and escalate to PB-0004 at P1"
+      if_no: "Continue"
+    - step: 3
+      question: "Has the tool established a remote session, and from where?"
+      data: "Tool logs, proxy connections to vendor infrastructure"
+      if_yes: "Identify the remote party; treat all activity in the session as adversary activity and scope accordingly"
+      if_no: "Remove the tool, investigate the installing account"
+  response:
+    playbook: playbooks/PB-0004-endpoint-malware-execution.md
+    soar_entrypoint: soar.playbooks.command_and_control.handle_unapproved_rmm
+    automation_class: contain-with-approval
+  validation:
+    status: validated
+    atomic_tests: ["T1219-1", "CUSTOM-C2-003"]
+    independent_implementations: 2
+    notes: >
+      Validated with two RMM products installed in the lab, one through an installer and
+      one as a portable executable, confirming both the path and metadata selections. Marked
+      tool durability because the product list requires maintenance; the compensating
+      control is the approved-tool inventory boundary rather than the list itself.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 90
+    last_reviewed: 2026-08-30
+conversions:
+  sentinel_kql: |
+    DeviceProcessEvents
+    | where ProcessVersionInfoOriginalFileName in~ ("AnyDesk.exe","TeamViewer.exe","ScreenConnect.ClientService.exe","atera_agent.exe","SplashtopStreamer.exe","ninjarmm-agent.exe","rustdesk.exe","LogMeIn.exe","dwagent.exe")
+       or FolderPath has_any (@"\AnyDesk\", @"\TeamViewer\", @"\ScreenConnect\", @"\RustDesk\", @"\Atera\")
+    | project Timestamp, DeviceName, AccountName, InitiatingProcessFileName, FolderPath, ProcessCommandLine
+  splunk: |
+    index=sysmon EventCode=1
+    | search OriginalFileName IN ("AnyDesk.exe","TeamViewer.exe","ScreenConnect.ClientService.exe","atera_agent.exe","ninjarmm-agent.exe","rustdesk.exe","LogMeIn.exe","dwagent.exe")
+        OR Image IN ("*\\AnyDesk\\*","*\\TeamViewer\\*","*\\ScreenConnect\\*","*\\RustDesk\\*")
+    | lookup approved_tools tool_binary AS OriginalFileName OUTPUT approved
+    | where isnull(approved)
+    | table _time host User ParentImage Image OriginalFileName CommandLine

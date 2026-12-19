@@ -1,0 +1,133 @@
+title: Cross-Process Memory Write or Remote Thread Creation Into a Non-Related Process
+id: a702fe59-2742-543e-a9f3-357ddb37e73f
+status: experimental
+description: >
+  Detects one process writing memory into or creating a thread inside another process where
+  the pair is not an established, expected relationship. Process injection is used to run
+  code under the identity and network reputation of a trusted process, and the cross-process
+  access itself is the invariant regardless of the specific injection technique.
+references:
+  - https://attack.mitre.org/techniques/T1055/001/
+  - https://attack.mitre.org/techniques/T1055/002/
+author: EMO
+date: 2026-07-06
+modified: 2026-08-30
+tags:
+  - attack.stealth
+  - attack.privilege-escalation
+  - attack.t1055.001
+  - attack.t1055.002
+logsource:
+  product: windows
+  category: create_remote_thread
+detection:
+  selection:
+    EventID: 8
+  filter_known_pairs:
+    SourceImage|endswith:
+      - '\csrss.exe'
+      - '\wininit.exe'
+      - '\services.exe'
+  condition: selection and not filter_known_pairs
+falsepositives:
+  - Security products injecting monitoring libraries
+  - Application compatibility shims
+  - Debuggers and profilers in development environments
+level: high
+fields:
+  - SourceImage
+  - TargetImage
+  - StartFunction
+  - StartModule
+  - SourceUser
+metadata:
+  ref: DE-ATK-0032
+  durability: technique
+  adversary_profile: [A, B]
+  platforms: [Windows]
+  environment_assumptions:
+    - "Sysmon CreateRemoteThread auditing is enabled with a reviewed exclusion set"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0005, name: Stealth}
+      - {id: TA0004, name: Privilege Escalation}
+    techniques:
+      - {id: T1055.001, name: "Process Injection: Dynamic-link Library Injection"}
+      - {id: T1055.002, name: "Process Injection: Portable Executable Injection"}
+  telemetry:
+    - source: "Sysmon"
+      identifier: "Event ID 8 (CreateRemoteThread)"
+      default_state: "not-installed"
+      enabling_config: "Add a CreateRemoteThread rule group; exclude known security product source images by path and signer"
+      fields_used: [SourceImage, TargetImage, StartFunction, StartModule, SourceUser]
+      volume_class: medium
+      retention_required_days: 90
+    - source: "EDR"
+      identifier: "Behavioural injection telemetry"
+      default_state: "enabled"
+      enabling_config: "No configuration; EDR products report injection with broader coverage than Sysmon EID 8, which misses several injection variants"
+      fields_used: [source_process, target_process, technique]
+      volume_class: medium
+      retention_required_days: 90
+  false_positives:
+    - source: "Security product library injection"
+      frequency: "continuous"
+      discriminator: "Source image is a signed security product binary in Program Files"
+      handling: "Exclude by full path plus signer; maintain the approved security vendor list as data"
+  tuning:
+    permitted:
+      - "Exclusion of approved security product source images by full path and signer"
+      - "Exclusion of documented application compatibility shim behaviour"
+    forbidden:
+      - "Do not exclude by target process; the target is the victim, and excluding common targets such as explorer.exe or svchost.exe removes the detection"
+      - "Do not exclude by source process name alone"
+  severity_model:
+    base_impact: high
+    confidence: medium
+    modifiers:
+      - "+2 if the target is lsass.exe, a browser, or a security product process"
+      - "+1 if the source image is unsigned or in a user-writable path"
+      - "+1 if StartModule is empty, indicating execution from unbacked memory"
+  triage:
+    - step: 1
+      question: "Is the source image a signed, approved security or management product?"
+      data: "Source image path and signature, approved vendor list"
+      if_yes: "Close as FP-SecurityProduct and confirm the exclusion is by path and signer"
+      if_no: "Continue at high priority"
+    - step: 2
+      question: "Is StartModule populated, or is the thread starting in unbacked memory?"
+      data: "StartModule and StartFunction fields"
+      if_yes: "Unbacked start address indicates shellcode - escalate to P1, isolate, and capture memory"
+      if_no: "Continue"
+    - step: 3
+      question: "What is the target process, and did it subsequently make anomalous network connections?"
+      data: "Network telemetry for the target process after the injection"
+      if_yes: "Escalate to PB-0004 with memory capture"
+      if_no: "Collect artefacts and escalate to Tier 2"
+  response:
+    playbook: playbooks/PB-0004-endpoint-malware-execution.md
+    soar_entrypoint: soar.playbooks.stealth.handle_process_injection
+    automation_class: contain-with-approval
+  validation:
+    status: validated
+    atomic_tests: ["T1055.001-1", "T1055.002-1"]
+    independent_implementations: 3
+    notes: >
+      Validated with classic DLL injection via CreateRemoteThread, with PE injection into a
+      suspended process, and with an APC-queue variant. The APC variant did not generate
+      Sysmon EID 8 and was detected only by EDR telemetry - this gap is recorded here
+      deliberately rather than being hidden by the validation claim.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 180
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=sysmon EventCode=8
+    | search NOT SourceImage IN ("*\\csrss.exe","*\\wininit.exe","*\\services.exe")
+    | lookup approved_security_images path AS SourceImage OUTPUT approved
+    | where isnull(approved)
+    | eval unbacked=if(isnull(StartModule) OR StartModule="","yes","no")
+    | table _time host SourceUser SourceImage TargetImage StartFunction StartModule unbacked

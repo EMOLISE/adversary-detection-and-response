@@ -1,0 +1,126 @@
+title: PowerShell Version 2 Engine Explicitly Requested
+id: fd7cd3d8-639f-549d-b947-a34063aaf11e
+status: experimental
+description: >
+  Detects invocation of PowerShell with an explicit request for the version 2 engine. The
+  version 2 engine does not emit Script Block Logging and does not integrate with AMSI, so
+  requesting it is a deliberate downgrade to defeat logging and inspection. There is no
+  contemporary legitimate reason to request it.
+references:
+  - https://attack.mitre.org/techniques/T1562/010/
+  - https://attack.mitre.org/techniques/T1059/001/
+author: EMO
+date: 2026-07-08
+modified: 2026-08-30
+tags:
+  - attack.stealth
+  - attack.defense-impairment
+  - attack.t1562.010
+  - attack.t1059.001
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  selection:
+    Image|endswith:
+      - '\powershell.exe'
+      - '\powershell_ise.exe'
+    CommandLine|contains:
+      - '-version 2'
+      - '-v 2'
+      - '-versio 2'
+      - '-ver 2'
+  condition: selection
+falsepositives:
+  - Legacy scripts pinned to the version 2 engine on unmodernised systems
+level: critical
+fields:
+  - CommandLine
+  - ParentImage
+  - User
+  - ComputerName
+metadata:
+  ref: DE-ATK-0036
+  durability: behavioural
+  adversary_profile: [A, B]
+  platforms: [Windows]
+  environment_assumptions:
+    - "The PowerShell v2 engine and .NET 2.0 runtime feature should be removed from the estate; this rule detects both use and residual availability"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0005, name: Stealth}
+      - {id: TA0112, name: Defense Impairment}
+    techniques:
+      - {id: T1562.010, name: "Impair Defenses: Downgrade Attack"}
+      - {id: T1059.001, name: "Command and Scripting Interpreter: PowerShell"}
+  telemetry:
+    - source: "Sysmon / Windows Security"
+      identifier: "EID 1 / 4688 with command line"
+      default_state: "disabled"
+      enabling_config: "docs/04 §3.1"
+      fields_used: [Image, CommandLine, ParentImage, User]
+      volume_class: high
+      retention_required_days: 90
+    - source: "Windows PowerShell classic log"
+      identifier: "EventID 400 with EngineVersion 2.x"
+      default_state: "enabled"
+      enabling_config: "No configuration; provides a secondary signal when command line capture is unavailable"
+      fields_used: [EngineVersion, HostName]
+      volume_class: medium
+      retention_required_days: 90
+  false_positives:
+    - source: "Legacy scripts pinned to v2"
+      frequency: "rare"
+      discriminator: "A documented legacy application requires it, and the invocation is scheduled and consistent"
+      handling: "Do not exclude - remediate. Track as a risk item with an owner and a removal date"
+  tuning:
+    permitted:
+      - "Time-limited suppression for a documented legacy application, with a named owner and a removal deadline"
+    forbidden:
+      - "Do not create a permanent exclusion; the correct response is removal of the v2 engine feature"
+      - "Do not reduce severity below high"
+  severity_model:
+    base_impact: critical
+    confidence: high
+    modifiers:
+      - "+1 if the invocation also carries encoding or bypass arguments"
+      - "-1 only where a documented, time-limited legacy exception exists"
+  triage:
+    - step: 1
+      question: "Is there a documented legacy exception for this host and script?"
+      data: "Legacy exception register"
+      if_yes: "Verify the exception has not expired; escalate to the owner if it has"
+      if_no: "Escalate to PB-0004 at P1 - treat as deliberate logging evasion"
+    - step: 2
+      question: "What did the downgraded session execute?"
+      data: "PowerShell classic log 400/800, process creation children, network telemetry"
+      if_yes: "Reconstruct activity from secondary sources and continue the playbook"
+      if_no: "Assume the worst; capture memory and isolate, since script block logging is by definition absent"
+  response:
+    playbook: playbooks/PB-0004-endpoint-malware-execution.md
+    soar_entrypoint: soar.playbooks.stealth.handle_powershell_downgrade
+    automation_class: contain-auto
+  validation:
+    status: validated
+    atomic_tests: ["T1562.010-1"]
+    independent_implementations: 2
+    notes: >
+      Validated by invoking the v2 engine with the long and short version flags on a lab
+      host where the optional feature remained installed, confirming both forms detected
+      and confirming absence of 4104 events during the session.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 180
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=sysmon EventCode=1 Image IN ("*\\powershell.exe","*\\powershell_ise.exe")
+    | where match(CommandLine,"(?i)\s-v(er(sio(n)?)?)?\s+2(\.\d)?\b")
+    | table _time host User ParentImage CommandLine
+  sentinel_kql: |
+    DeviceProcessEvents
+    | where FileName in~ ("powershell.exe","powershell_ise.exe")
+    | where ProcessCommandLine matches regex @"(?i)\s-v(er(sio(n)?)?)?\s+2(\.\d)?\b"
+    | project Timestamp, DeviceName, AccountName, InitiatingProcessFileName, ProcessCommandLine

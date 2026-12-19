@@ -1,0 +1,116 @@
+title: Systematic Mapping of Retrieval Corpus Contents via Crafted Queries
+id: 3657e071-5003-5f72-aa50-c06ac92dcda5
+status: experimental
+description: >
+  Detects a principal issuing queries that systematically enumerate the retrieval corpus -
+  broad topical coverage, high distinct-chunk retrieval count, and low repeat rate - without
+  the follow-up interaction that characterises genuine information seeking. Mapping the corpus
+  establishes what an assistant can reach, which is the prerequisite for both targeted
+  extraction and targeted poisoning.
+references:
+  - https://atlas.mitre.org/techniques/AML.T0064
+  - https://atlas.mitre.org/techniques/AML.T0003
+author: EMO
+date: 2026-08-09
+modified: 2026-08-30
+tags:
+  - atlas.reconnaissance
+  - atlas.aml.t0064
+  - atlas.aml.t0003
+logsource:
+  product: ai_platform
+  service: retrieval
+detection:
+  selection:
+    event_type: 'retrieval.query'
+  condition: selection
+  timeframe: 4h
+falsepositives:
+  - Users exploring an unfamiliar knowledge base
+  - Content quality and coverage audits
+  - Search relevance evaluation
+level: low
+fields:
+  - principal.user_id
+  - distinct_chunks
+  - distinct_sources
+  - query_count
+metadata:
+  ref: DE-ATL-0028
+  durability: behavioural
+  adversary_profile: [D2, D3]
+  platforms: [RAG pipeline]
+  environment_assumptions:
+    - "Retrieval events record which chunks were returned per query"
+    - "A per-principal retrieval breadth baseline exists"
+  mitre:
+    framework: atlas
+    version: "current"
+    tactics:
+      - {id: AML.TA0002, name: Reconnaissance}
+    techniques:
+      - {id: AML.T0064, name: "Gather RAG-Indexed Targets"}
+      - {id: AML.T0003, name: "Search Victim-Owned Websites"}
+  telemetry:
+    - source: "Retrieval service"
+      identifier: "DS-39 retrieval events with returned chunk identifiers"
+      default_state: "not-present"
+      enabling_config: "docs/04 §8.3"
+      fields_used: [principal, query_hash, chunks_returned, source_uri, session_id]
+      volume_class: high
+      retention_required_days: 180
+  false_positives:
+    - source: "Content audits and relevance evaluation"
+      frequency: "monthly"
+      discriminator: "The principal is on the content or search engineering team and a documented audit is in progress"
+      handling: "Exclude documented audit principals for the audit window"
+  tuning:
+    permitted:
+      - "Time-bounded exclusion of documented audit principals"
+    forbidden:
+      - "Do not delete this rule for low value - it is routed to the hunt queue as a precursor indicator, not to the alert queue"
+  severity_model:
+    base_impact: low
+    confidence: low
+    modifiers:
+      - "+2 if the principal subsequently triggers an entitlement bypass or leakage detection"
+      - "+2 if retrieval reaches sources outside the principal's normal working scope"
+      - "+1 if queries show no follow-up turns, indicating enumeration rather than use"
+  triage:
+    - step: 1
+      question: "Did the principal subsequently trigger a leakage or entitlement detection?"
+      data: "Alert correlation on principal over 7 days"
+      if_yes: "Treat the mapping as the reconnaissance phase of that incident and raise its severity"
+      if_no: "Route to the hunt queue"
+    - step: 2
+      question: "Does retrieval reach sources outside the principal's normal scope?"
+      data: "Source classification against the principal's role and project scope"
+      if_yes: "Record as a threat intelligence observation and review corpus entitlement filtering"
+      if_no: "Close"
+  response:
+    playbook: playbooks/PB-0012-ai-system-compromise.md
+    soar_entrypoint: soar.playbooks.ai_reconnaissance.handle_corpus_mapping
+    automation_class: observe
+  validation:
+    status: logic-reviewed
+    atomic_tests: []
+    independent_implementations: 0
+    notes: >
+      Logic reviewed against synthetic retrieval data. Deliberately rated low and routed to
+      the hunt queue rather than the alert queue.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 90
+    last_reviewed: 2026-08-30
+  expressiveness:
+    sigma_complete: false
+    reason: "Requires distinct-count aggregation of chunks and sources per principal per window"
+    authoritative_implementation: conversions.splunk
+conversions:
+  splunk: |
+    index=ai_retrieval sourcetype=retrieval:query earliest=-4h
+    | stats count AS query_count, dc(chunk_id) AS distinct_chunks, dc(source_uri) AS distinct_sources,
+            dc(session_id) AS sessions by principal.user_id
+    | eval breadth=round(distinct_chunks/query_count,2)
+    | where query_count >= 40 AND distinct_sources >= 25 AND breadth > 2.5
+    | table principal.user_id query_count distinct_chunks distinct_sources breadth sessions

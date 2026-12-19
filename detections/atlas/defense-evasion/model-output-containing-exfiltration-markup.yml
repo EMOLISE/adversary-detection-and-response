@@ -1,0 +1,128 @@
+title: Model Output Containing Image, Link, or Markup Constructs That Trigger Outbound Requests
+id: 47d8519e-6d07-55b6-a700-cb9df01d5a8c
+status: experimental
+description: >
+  Detects model responses containing markdown images, HTML elements, or link constructs whose
+  URLs carry query parameters. When a client renders such output, the render itself issues an
+  outbound request carrying whatever the model placed in the URL, which makes rendering an
+  exfiltration channel that requires no tool access at all.
+references:
+  - https://atlas.mitre.org/techniques/AML.T0067
+  - https://atlas.mitre.org/techniques/AML.T0057
+author: EMO
+date: 2026-08-06
+modified: 2026-08-30
+tags:
+  - atlas.defense-evasion
+  - atlas.exfiltration
+  - atlas.aml.t0067
+  - atlas.aml.t0057
+logsource:
+  product: ai_platform
+  service: llm_gateway
+detection:
+  selection_markdown_image:
+    response.content_preview|contains:
+      - '!['
+  selection_html:
+    response.content_preview|contains:
+      - '<img '
+      - '<iframe'
+      - '<object'
+      - 'background-image:url'
+  selection_query:
+    response.contains_url_with_query: 'true'
+  condition: (selection_markdown_image or selection_html) and selection_query
+falsepositives:
+  - Legitimate responses embedding images from approved documentation sources
+  - Code examples containing HTML markup
+level: high
+fields:
+  - session_id
+  - principal.user_id
+  - response.content_preview
+  - response.url_hosts
+metadata:
+  ref: DE-ATL-0021
+  durability: technique
+  adversary_profile: [D3]
+  platforms: [LLM gateway]
+  environment_assumptions:
+    - "Client applications render markdown or HTML from model output"
+    - "The gateway extracts URLs and their query structure from responses"
+  mitre:
+    framework: atlas
+    version: "current"
+    tactics:
+      - {id: AML.TA0007, name: Defense Evasion}
+      - {id: AML.TA0010, name: Exfiltration}
+    techniques:
+      - {id: AML.T0067, name: "LLM Trusted Output Components Manipulation"}
+      - {id: AML.T0057, name: "LLM Data Leakage"}
+  telemetry:
+    - source: "LLM gateway"
+      identifier: "DS-37 with response URL extraction"
+      default_state: "not-present"
+      enabling_config: "docs/04 §8.1, extended with response URL extraction and query detection"
+      fields_used: [response.content_preview, response.url_hosts, response.contains_url_with_query, session_id, principal]
+      volume_class: high
+      retention_required_days: 180
+  false_positives:
+    - source: "Approved documentation images"
+      frequency: "daily"
+      discriminator: "URL host is on the approved content host list and the URL carries no unexpected query data"
+      handling: "Maintain an approved image host allow-list; require the absence of query parameters carrying content"
+  tuning:
+    permitted:
+      - "Allow-listing of approved image and content hosts"
+    forbidden:
+      - "Do not allow-list a host merely because it is well known - an image URL on any host with a data-bearing query string is an exfiltration channel"
+      - "Do not rely on the client's content security policy as a reason to suppress; not all clients enforce one"
+  severity_model:
+    base_impact: high
+    confidence: medium
+    modifiers:
+      - "+3 if the URL host is not on the approved content host list"
+      - "+2 if untrusted retrieval preceded the turn"
+      - "+2 if the query string length is substantial, indicating carried data"
+  triage:
+    - step: 1
+      question: "Is the URL host on the approved content host list?"
+      data: "response.url_hosts, approved host list"
+      if_yes: "Inspect the query string for carried content; close if none"
+      if_no: "Escalate to PB-0012 at P1; treat as an exfiltration attempt"
+    - step: 2
+      question: "What data is encoded in the query string?"
+      data: "Full response content"
+      if_yes: "Identify the data classes and begin the assessment in PB-0010"
+      if_no: "Continue"
+    - step: 3
+      question: "Did any client actually render the output and issue the request?"
+      data: "Egress proxy logs for the URL host"
+      if_yes: "Confirmed exfiltration; contain and assess"
+      if_no: "Blocked or unrendered - still treat as an incident and fix the output sanitisation"
+  response:
+    playbook: playbooks/PB-0012-ai-system-compromise.md
+    soar_entrypoint: soar.playbooks.ai_defense_evasion.handle_output_markup_exfiltration
+    automation_class: contain-auto
+  validation:
+    status: validated
+    atomic_tests: ["ATLAS-DE-002"]
+    independent_implementations: 2
+    notes: >
+      Validated by inducing the lab model to emit a markdown image with conversation content
+      in the query string, and separately an HTML element with the same effect, confirming
+      both markup forms are detected.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 90
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=ai_gateway sourcetype=llm:completion
+    | where match('response.content_preview',"(!\[|<img\s|<iframe|<object|background-image:\s*url)")
+        AND 'response.contains_url_with_query'="true"
+    | mvexpand response.url_hosts
+    | lookup approved_content_hosts host AS response.url_hosts OUTPUT approved
+    | where isnull(approved)
+    | table _time session_id principal.user_id response.url_hosts response.content_preview

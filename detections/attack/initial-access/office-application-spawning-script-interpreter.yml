@@ -1,0 +1,162 @@
+title: Office Application Spawning a Script Interpreter or LOLBin
+id: b7eed828-f2d1-5791-a89d-8ddee9d07267
+status: experimental
+description: >
+  Detects Microsoft Office applications creating a child process that is a script
+  interpreter, a signed-binary proxy, or an archive utility. Macro and exploit-based
+  document attacks converge on this parent-child relationship regardless of the specific
+  document format or payload, which makes it durable against changes in delivery tooling.
+references:
+  - https://attack.mitre.org/techniques/T1566/001/
+  - https://attack.mitre.org/techniques/T1204/002/
+author: EMO
+date: 2026-06-20
+modified: 2026-08-30
+tags:
+  - attack.initial-access
+  - attack.execution
+  - attack.t1566.001
+  - attack.t1204.002
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  parent_office:
+    ParentImage|endswith:
+      - '\winword.exe'
+      - '\excel.exe'
+      - '\powerpnt.exe'
+      - '\outlook.exe'
+      - '\msaccess.exe'
+      - '\visio.exe'
+      - '\onenote.exe'
+      - '\wordpad.exe'
+  child_suspicious:
+    Image|endswith:
+      - '\cmd.exe'
+      - '\powershell.exe'
+      - '\pwsh.exe'
+      - '\wscript.exe'
+      - '\cscript.exe'
+      - '\mshta.exe'
+      - '\rundll32.exe'
+      - '\regsvr32.exe'
+      - '\certutil.exe'
+      - '\bitsadmin.exe'
+      - '\curl.exe'
+      - '\msiexec.exe'
+      - '\installutil.exe'
+      - '\schtasks.exe'
+      - '\7z.exe'
+  filter_addin:
+    CommandLine|contains:
+      - 'Microsoft Shared\ClickToRun'
+      - '\Microsoft Office\root\Office16\MSOSYNC.EXE'
+  condition: parent_office and child_suspicious and not filter_addin
+falsepositives:
+  - Legitimate document automation and reporting add-ins
+  - Line-of-business workbooks that invoke command-line utilities
+  - Office click-to-run repair operations
+level: high
+fields:
+  - ParentImage
+  - Image
+  - CommandLine
+  - User
+  - ComputerName
+metadata:
+  ref: DE-ATK-0006
+  durability: behavioural
+  adversary_profile: [A, B]
+  platforms: [Windows]
+  environment_assumptions:
+    - "Process creation telemetry with parent image is available across the workstation estate"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0001, name: Initial Access}
+      - {id: TA0002, name: Execution}
+    techniques:
+      - {id: T1566.001, name: "Phishing: Spearphishing Attachment"}
+      - {id: T1204.002, name: "User Execution: Malicious File"}
+  telemetry:
+    - source: "Sysmon"
+      identifier: "Event ID 1 (ProcessCreate)"
+      default_state: "not-installed"
+      enabling_config: "See docs/04 §3.2"
+      fields_used: [Image, ParentImage, CommandLine, User, OriginalFileName]
+      volume_class: high
+      retention_required_days: 90
+  fallback_logsource:
+    description: "Windows Security 4688 with command line; parent is available as ParentProcessName only"
+    fidelity: reduced
+  false_positives:
+    - source: "Enterprise reporting add-ins invoking utilities"
+      frequency: "daily on finance workstations"
+      discriminator: "Fixed command line, consistent user population, add-in DLL present in the Office add-in registry path"
+      handling: "Exclude by exact command line scoped to the finance asset group; review every 90 days"
+    - source: "Office repair and click-to-run"
+      frequency: "weekly"
+      discriminator: "Child image resides under the Office installation directory and is signed by Microsoft"
+      handling: "Excluded in the rule by the filter_addin selection"
+  tuning:
+    permitted:
+      - "Exact command-line exclusions scoped to a named asset group, with a 90-day expiry"
+    forbidden:
+      - "Do not exclude powershell.exe as a child of Office under any circumstances"
+      - "Do not exclude by user; the compromised user is the one who opens the document"
+      - "Do not broaden the filter_addin selection with wildcards"
+  severity_model:
+    base_impact: high
+    confidence: high
+    modifiers:
+      - "+1 if the child command line contains encoding, download, or execution-policy-bypass indicators"
+      - "+1 if a network connection follows within 60 seconds"
+      - "+1 if the document originated from an external email received in the last 24 hours"
+      - "-1 if the host is in the finance asset group and the command line matches a documented add-in"
+  triage:
+    - step: 1
+      question: "Does the child command line match a documented add-in exclusion for this asset group?"
+      data: "Exclusion register, command line"
+      if_yes: "Close as FP-DocumentedAddin; verify the exclusion has not expired"
+      if_no: "Continue"
+    - step: 2
+      question: "What document did the parent Office process have open, and where did it come from?"
+      data: "Recent file access telemetry, email gateway search on the user"
+      if_yes: "External email attachment - escalate to PB-0002 and search the gateway for other recipients"
+      if_no: "Continue"
+    - step: 3
+      question: "Did the child process establish an outbound connection or write an executable?"
+      data: "Network and file creation telemetry correlated on process GUID"
+      if_yes: "Escalate to PB-0004, isolate the endpoint"
+      if_no: "Collect the document, submit for detonation, escalate to Tier 2"
+  response:
+    playbook: playbooks/PB-0002-phishing-and-social-engineering.md
+    soar_entrypoint: soar.playbooks.initial_access.handle_office_child_process
+    automation_class: contain-with-approval
+  validation:
+    status: validated
+    atomic_tests: ["T1204.002-3", "T1566.001-1"]
+    independent_implementations: 3
+    notes: >
+      Validated with a VBA macro invoking PowerShell, an XLL add-in invoking cmd, and a
+      OneNote embedded-object launch of wscript - three delivery mechanisms producing the
+      same relationship.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 180
+    last_reviewed: 2026-08-30
+conversions:
+  sentinel_kql: |
+    DeviceProcessEvents
+    | where InitiatingProcessFileName in~ ("winword.exe","excel.exe","powerpnt.exe","outlook.exe","msaccess.exe","visio.exe","onenote.exe")
+    | where FileName in~ ("cmd.exe","powershell.exe","pwsh.exe","wscript.exe","cscript.exe","mshta.exe","rundll32.exe","regsvr32.exe","certutil.exe","bitsadmin.exe","curl.exe","msiexec.exe","schtasks.exe")
+    | where ProcessCommandLine !contains "ClickToRun"
+    | project Timestamp, DeviceName, AccountName, InitiatingProcessFileName, FileName, ProcessCommandLine
+  splunk: |
+    index=sysmon EventCode=1
+      ParentImage IN ("*\\winword.exe","*\\excel.exe","*\\powerpnt.exe","*\\outlook.exe","*\\msaccess.exe","*\\onenote.exe")
+      Image IN ("*\\cmd.exe","*\\powershell.exe","*\\pwsh.exe","*\\wscript.exe","*\\cscript.exe","*\\mshta.exe","*\\rundll32.exe","*\\regsvr32.exe","*\\certutil.exe","*\\bitsadmin.exe","*\\curl.exe","*\\msiexec.exe","*\\schtasks.exe")
+      NOT CommandLine="*ClickToRun*"
+    | table _time host User ParentImage Image CommandLine

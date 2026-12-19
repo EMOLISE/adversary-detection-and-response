@@ -1,0 +1,125 @@
+title: Security Event Log Cleared or Audit Policy Modified
+id: fdb272f2-7c04-51e1-91a5-87b16069966c
+status: experimental
+description: >
+  Detects clearing of a Windows event log and modification of the system audit policy.
+  Both actions destroy or prevent the record of adversary activity, and both are recorded
+  by events that are themselves difficult to suppress, which makes this one of the few
+  detections that remains functional against an adversary actively attacking the logging
+  pipeline.
+references:
+  - https://attack.mitre.org/techniques/T1070/001/
+  - https://attack.mitre.org/techniques/T1562/002/
+author: EMO
+date: 2026-07-09
+modified: 2026-08-30
+tags:
+  - attack.defense-impairment
+  - attack.t1070.001
+  - attack.t1562.002
+logsource:
+  product: windows
+  service: security
+detection:
+  selection_clear:
+    EventID:
+      - 1102   # Security log cleared
+      - 104    # System or application log cleared
+  selection_policy:
+    EventID: 4719   # System audit policy changed
+  condition: selection_clear or selection_policy
+falsepositives:
+  - Log rotation performed by administrators on space-constrained systems
+  - Golden image preparation and system provisioning
+  - Group Policy refresh legitimately altering audit settings
+level: critical
+fields:
+  - EventID
+  - SubjectUserName
+  - ComputerName
+  - AuditPolicyChanges
+metadata:
+  ref: DE-ATK-0038
+  durability: behavioural
+  adversary_profile: [A, B]
+  platforms: [Windows]
+  environment_assumptions:
+    - "Event logs are forwarded off-host in near real time so that clearing does not destroy the forwarded copy"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0112, name: Defense Impairment}
+    techniques:
+      - {id: T1070.001, name: "Indicator Removal: Clear Windows Event Logs"}
+      - {id: T1562.002, name: "Impair Defenses: Disable Windows Event Logging"}
+  telemetry:
+    - source: "Windows Security log"
+      identifier: "EventID 1102, 4719"
+      default_state: "enabled"
+      enabling_config: "1102 requires no configuration; 4719 requires Audit Policy Change auditing which is enabled by default in most baselines"
+      fields_used: [EventID, SubjectUserName, SubjectDomainName, AuditPolicyChanges]
+      volume_class: very-low
+      retention_required_days: 730
+  false_positives:
+    - source: "Golden image preparation"
+      frequency: "at image build"
+      discriminator: "Host is in the image build asset group and the event occurs during a build pipeline run"
+      handling: "Scope out the image build asset group explicitly"
+    - source: "Group Policy audit setting refresh"
+      frequency: "occasional"
+      discriminator: "SubjectUserName is the machine account and the change matches the applied GPO"
+      handling: "Correlate with GPO change records at triage; do not exclude"
+  tuning:
+    permitted:
+      - "Exclusion of the image build asset group"
+    forbidden:
+      - "Do not exclude administrator accounts"
+      - "Do not exclude 1102 under any circumstances"
+      - "Do not reduce severity for servers"
+  severity_model:
+    base_impact: critical
+    confidence: high
+    modifiers:
+      - "+1 if the host is tier-0"
+      - "+1 if other alerts fired on the same host in the preceding 24 hours"
+      - "+1 if the audit policy change disables subcategories rather than enabling them"
+  triage:
+    - step: 1
+      question: "Was the log cleared, or was audit policy weakened?"
+      data: "EventID and the AuditPolicyChanges field"
+      if_yes: "Either case is treated as P1; continue"
+      if_no: "Audit policy strengthened by GPO - verify against the GPO change record and close"
+    - step: 2
+      question: "What activity is present in the forwarded copy of the log immediately before the clearing?"
+      data: "SIEM-side copy of the host's events for the preceding 24 hours"
+      if_yes: "Reconstruct the adversary's activity from the forwarded copy and scope the incident"
+      if_no: "Absence of forwarded events is itself a finding - check the forwarding agent's health and treat the gap as suspicious"
+    - step: 3
+      question: "Which account performed the action, and was it expected to be active?"
+      data: "SubjectUserName, account activity baseline"
+      if_yes: "Continue PB-0004 and treat the account as compromised"
+      if_no: "Escalate to PB-0003 for the account in parallel"
+  response:
+    playbook: playbooks/PB-0004-endpoint-malware-execution.md
+    soar_entrypoint: soar.playbooks.defense_impairment.handle_log_clearing
+    automation_class: contain-auto
+  validation:
+    status: validated
+    atomic_tests: ["T1070.001-1", "T1562.002-1"]
+    independent_implementations: 2
+    notes: >
+      Validated with wevtutil clear-log and with a PowerShell Clear-EventLog call, and
+      separately with an auditpol subcategory disable, confirming 1102 and 4719 generation.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 180
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=wineventlog EventCode IN (1102,104,4719)
+    | table _time host EventCode SubjectUserName Message
+  sentinel_kql: |
+    SecurityEvent
+    | where EventID in (1102, 4719)
+    | project TimeGenerated, Computer, EventID, SubjectUserName, Activity, EventData

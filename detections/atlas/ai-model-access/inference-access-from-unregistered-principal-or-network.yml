@@ -1,0 +1,116 @@
+title: Inference API Access From an Unregistered Application Principal or Network
+id: bee563cb-edef-5d89-90fc-b90993bd7050
+status: experimental
+description: >
+  Detects model inference requests carrying an application identifier or originating from a
+  network that is not in the registered application inventory. New AI applications routinely
+  appear without security review, and an unregistered caller is either shadow AI development
+  or an adversary using stolen gateway credentials.
+references:
+  - https://atlas.mitre.org/techniques/AML.T0040
+  - https://atlas.mitre.org/techniques/AML.T0012
+author: EMO
+date: 2026-08-01
+modified: 2026-08-30
+tags:
+  - atlas.ai-model-access
+  - atlas.initial-access
+  - atlas.aml.t0040
+  - atlas.aml.t0012
+logsource:
+  product: ai_platform
+  service: llm_gateway
+detection:
+  selection:
+    event_type: 'llm.completion'
+  condition: selection
+falsepositives:
+  - New applications in development that have not yet been registered
+  - Migration of an existing application to a new network segment
+level: medium
+fields:
+  - application.app_id
+  - principal.user_id
+  - network.src_ip
+  - model.name
+metadata:
+  ref: DE-ATL-0011
+  durability: behavioural
+  adversary_profile: [D2]
+  platforms: [LLM gateway]
+  environment_assumptions:
+    - "An application registry exists recording each AI application, its owner, its expected networks, and its approved models"
+  mitre:
+    framework: atlas
+    version: "current"
+    tactics:
+      - {id: AML.TA0000, name: AI Model Access}
+      - {id: AML.TA0004, name: Initial Access}
+    techniques:
+      - {id: AML.T0040, name: "AI Model Inference API Access"}
+      - {id: AML.T0012, name: "Valid Accounts"}
+  telemetry:
+    - source: "LLM gateway"
+      identifier: "DS-37 llm.completion"
+      default_state: "not-present"
+      enabling_config: "docs/04 §8.1"
+      fields_used: [application.app_id, principal, network.src_ip, model.name, network.user_agent]
+      volume_class: high
+      retention_required_days: 180
+  false_positives:
+    - source: "Unregistered development applications"
+      frequency: "weekly"
+      discriminator: "Source is a development network and the owner is identifiable from the calling identity"
+      handling: "Treat as a governance finding rather than a security incident; register the application"
+  tuning:
+    permitted:
+      - "Automatic registration workflow that converts a first-seen application into a registry entry pending owner confirmation"
+    forbidden:
+      - "Do not exclude an application identifier simply because it has been observed; observation is the alert"
+      - "Do not exclude by network alone - a registered application calling from an unexpected network is a meaningful signal"
+  severity_model:
+    base_impact: medium
+    confidence: medium
+    modifiers:
+      - "+2 if the source network is outside all known corporate and cloud ranges"
+      - "+2 if the model requested is one restricted to specific applications"
+      - "+1 if the volume is substantial rather than exploratory"
+  triage:
+    - step: 1
+      question: "Is the source network internal and identifiable?"
+      data: "Network inventory"
+      if_yes: "Likely shadow AI development - identify the owner and route to the registration process"
+      if_no: "Escalate; external use of gateway credentials indicates credential theft"
+    - step: 2
+      question: "Which credential was used, and where is it stored?"
+      data: "Gateway credential inventory, secrets manager audit"
+      if_yes: "Revoke and rotate the credential; investigate how it was obtained"
+      if_no: "Continue"
+    - step: 3
+      question: "What data was sent to the model in these requests?"
+      data: "Request content previews and classification"
+      if_yes: "Confidential data sent through an unreviewed application - raise a data handling finding alongside the security incident"
+      if_no: "Register the application and close"
+  response:
+    playbook: playbooks/PB-0012-ai-system-compromise.md
+    soar_entrypoint: soar.playbooks.ai_model_access.handle_unregistered_caller
+    automation_class: enrich
+  validation:
+    status: validated
+    atomic_tests: ["ATLAS-MA-002"]
+    independent_implementations: 2
+    notes: >
+      Validated by calling the lab gateway with an unregistered application identifier and
+      by calling with a registered identifier from an unexpected network.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 90
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=ai_gateway sourcetype=llm:completion
+    | lookup ai_application_registry app_id AS application.app_id OUTPUT owner approved_networks approved_models
+    | eval unregistered=if(isnull(owner),"yes","no")
+    | eval wrong_network=if(unregistered="no" AND NOT cidrmatch(approved_networks,'network.src_ip'),"yes","no")
+    | where unregistered="yes" OR wrong_network="yes"
+    | table _time application.app_id principal.user_id network.src_ip model.name unregistered wrong_network

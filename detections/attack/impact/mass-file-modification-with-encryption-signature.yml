@@ -1,0 +1,126 @@
+title: Mass File Modification With Extension Change and Ransom Note Creation
+id: 23526926-759a-5ca6-9929-bc917fe073a5
+status: experimental
+description: >
+  Detects a single process modifying or renaming a large number of files across multiple
+  directories within a short window, particularly where a uniform new extension appears or
+  a repeated text file is written into every affected directory. This is the encryption
+  event itself; the detection exists to bound damage, not to prevent it.
+references:
+  - https://attack.mitre.org/techniques/T1486/
+author: EMO
+date: 2026-07-25
+modified: 2026-08-30
+tags:
+  - attack.impact
+  - attack.t1486
+logsource:
+  category: file_event
+detection:
+  selection:
+    EventType:
+      - 'CreateFile'
+      - 'RenameFile'
+  condition: selection
+  timeframe: 5m
+falsepositives:
+  - Backup and archival processes rewriting large file sets
+  - Bulk media conversion or re-encoding
+  - Legitimate encryption products applying policy to a share
+  - Search indexing services
+level: critical
+fields:
+  - Image
+  - TargetFilename
+  - User
+  - ComputerName
+metadata:
+  ref: DE-ATK-0066
+  durability: behavioural
+  adversary_profile: [A]
+  platforms: [Windows, Linux]
+  environment_assumptions:
+    - "File modification telemetry with process attribution is available on file servers and endpoints"
+    - "EDR provides behavioural ransomware detection as the primary control; this rule is the corroborating and scoping detection"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0040, name: Impact}
+    techniques:
+      - {id: T1486, name: "Data Encrypted for Impact"}
+  telemetry:
+    - source: "Sysmon / EDR"
+      identifier: "File create and rename events with process attribution"
+      default_state: "partial"
+      enabling_config: "Sysmon EID 11 scoped to data directories on file servers; unscoped EID 11 on endpoints is prohibitively expensive"
+      fields_used: [Image, TargetFilename, User, ProcessGuid]
+      volume_class: very-high
+      retention_required_days: 90
+  false_positives:
+    - source: "Backup and archival rewriting"
+      frequency: "daily"
+      discriminator: "Process is an attested backup agent and the operation does not change file extensions uniformly"
+      handling: "Exclude attested backup agents by path and signer; retain the uniform-extension condition which backups do not satisfy"
+  tuning:
+    permitted:
+      - "Exclusion of attested backup and archival agents by path plus signer"
+    forbidden:
+      - "Do not raise the file count threshold above 200 - the purpose of this rule is early bounding of damage, and a higher threshold trades detection latency for noise reduction on the wrong side"
+      - "Do not exclude by user"
+  severity_model:
+    base_impact: critical
+    confidence: high
+    modifiers:
+      - "+1 if a uniform new extension appears across the modified set"
+      - "+1 if an identically named text or HTML file appears in each affected directory"
+      - "+1 if the same process previously deleted shadow copies"
+      - "+1 if multiple hosts show the pattern simultaneously"
+  triage:
+    - step: 1
+      question: "Is the acting process an attested backup or encryption product?"
+      data: "Image path and signature, software inventory"
+      if_yes: "Verify the operation against its schedule and close"
+      if_no: "Isolate the host immediately - do not complete triage before containment"
+    - step: 2
+      question: "Are multiple hosts affected, and are file servers among them?"
+      data: "Estate-wide aggregation"
+      if_yes: "Activate PB-0008 at the highest severity; consider pre-emptive isolation of file servers and hypervisors"
+      if_no: "Continue PB-0008 scoped to the host"
+    - step: 3
+      question: "What is the scope of modified data, and are backups intact?"
+      data: "File event enumeration, backup system status"
+      if_yes: "Backups intact - proceed to recovery planning under PB-0008"
+      if_no: "Escalate to executive incident management; recovery options are materially constrained"
+  response:
+    playbook: playbooks/PB-0008-ransomware.md
+    soar_entrypoint: soar.playbooks.impact.handle_mass_encryption
+    automation_class: contain-auto
+  validation:
+    status: validated
+    atomic_tests: ["CUSTOM-IM-001"]
+    independent_implementations: 2
+    notes: >
+      Validated with a benign lab utility that renamed and rewrote 500 files across ten
+      directories with a uniform extension, and with a second implementation that rewrote
+      in place without extension change, confirming the volumetric condition detects both
+      while the extension condition acts as a severity amplifier.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 90
+    last_reviewed: 2026-08-30
+  expressiveness:
+    sigma_complete: false
+    reason: "Requires per-process aggregation of file operations with directory breadth and extension uniformity measures"
+    authoritative_implementation: conversions.splunk
+conversions:
+  splunk: |
+    index=sysmon EventCode IN (11,23) earliest=-5m
+    | eval dir=replace(TargetFilename,"\\\\[^\\\\]+$",""), ext=lower(replace(TargetFilename,".*\.",""))
+    | stats count AS files, dc(dir) AS dirs, dc(ext) AS distinct_ext,
+            values(ext) AS extensions by host, Image, ProcessGuid
+    | where files >= 200 AND dirs >= 5
+    | eval uniform_ext=if(distinct_ext<=2,"yes","no")
+    | lookup attested_backup_agents path AS Image OUTPUT attested
+    | where isnull(attested)
+    | table host Image files dirs uniform_ext extensions

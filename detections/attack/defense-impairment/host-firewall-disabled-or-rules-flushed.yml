@@ -1,0 +1,119 @@
+title: Host Firewall Disabled or Rule Set Flushed
+id: acbddac7-a01c-56b8-a6e5-3defdf9c7381
+status: experimental
+description: >
+  Detects disabling of the host firewall or wholesale removal of its rule set on Windows and
+  Linux. Adversaries disable host firewalls to enable inbound lateral movement and remote
+  service creation; legitimate administration changes individual rules rather than disabling
+  the control.
+references:
+  - https://attack.mitre.org/techniques/T1562/004/
+author: EMO
+date: 2026-07-10
+modified: 2026-08-30
+tags:
+  - attack.defense-impairment
+  - attack.t1562.004
+logsource:
+  category: process_creation
+detection:
+  selection_windows:
+    CommandLine|contains:
+      - 'netsh advfirewall set allprofiles state off'
+      - 'netsh firewall set opmode disable'
+      - 'Set-NetFirewallProfile -Enabled False'
+      - 'netsh advfirewall reset'
+  selection_linux:
+    CommandLine|contains:
+      - 'ufw disable'
+      - 'systemctl stop firewalld'
+      - 'systemctl disable firewalld'
+      - 'iptables -F'
+      - 'iptables -P INPUT ACCEPT'
+      - 'nft flush ruleset'
+      - 'setenforce 0'
+  condition: selection_windows or selection_linux
+falsepositives:
+  - Troubleshooting by administrators during connectivity incidents
+  - Container and virtualisation tooling manipulating rule chains
+  - Build and test automation resetting network state
+level: high
+fields:
+  - Image
+  - CommandLine
+  - User
+  - ComputerName
+metadata:
+  ref: DE-ATK-0039
+  durability: technique
+  adversary_profile: [A, B]
+  platforms: [Windows, Linux]
+  environment_assumptions:
+    - "Command-line capture is available on both platforms"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0112, name: Defense Impairment}
+    techniques:
+      - {id: T1562.004, name: "Impair Defenses: Disable or Modify System Firewall"}
+  telemetry:
+    - source: "Sysmon / auditd"
+      identifier: "Process creation with arguments"
+      default_state: "partial"
+      enabling_config: "docs/04 §3.1 and §4.1"
+      fields_used: [Image, CommandLine, User, auid]
+      volume_class: high
+      retention_required_days: 180
+  false_positives:
+    - source: "Container tooling flushing chains"
+      frequency: "continuous on container hosts"
+      discriminator: "Parent is the container runtime or CNI plugin"
+      handling: "Exclude by parent binary path on container hosts only"
+    - source: "Administrative troubleshooting"
+      frequency: "occasional"
+      discriminator: "A ticket exists and the firewall is re-enabled within a short period"
+      handling: "Enrich with ticketing at triage; alert if not re-enabled within 60 minutes"
+  tuning:
+    permitted:
+      - "Exclusion by container runtime parent binary on hosts in the container asset group"
+    forbidden:
+      - "Do not exclude root or administrator accounts"
+      - "Do not exclude setenforce 0 - disabling SELinux enforcement is a distinct and significant control removal"
+  severity_model:
+    base_impact: high
+    confidence: high
+    modifiers:
+      - "+2 if the host is production or tier-0"
+      - "+1 if an inbound connection to a newly listening port follows"
+      - "+1 if the firewall is not re-enabled within 60 minutes"
+  triage:
+    - step: 1
+      question: "Does a change or incident record cover this action?"
+      data: "Change management and ticketing systems"
+      if_yes: "Verify the record and confirm the firewall was re-enabled; close"
+      if_no: "Continue at high priority"
+    - step: 2
+      question: "Did new inbound connections or listening services appear afterwards?"
+      data: "Network telemetry and listening port inventory for the host"
+      if_yes: "Escalate to PB-0006; the disablement enabled inbound access"
+      if_no: "Re-enable the firewall, escalate to Tier 2, investigate the invoking account"
+  response:
+    playbook: playbooks/PB-0006-lateral-movement.md
+    soar_entrypoint: soar.playbooks.defense_impairment.handle_firewall_disabled
+    automation_class: contain-with-approval
+  validation:
+    status: validated
+    atomic_tests: ["T1562.004-1", "T1562.004-3"]
+    independent_implementations: 2
+    notes: >
+      Validated with netsh on Windows and with both ufw and iptables on Linux.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 180
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=* (sourcetype=sysmon EventCode=1) OR (sourcetype=linux:audit type=EXECVE)
+    | where match(CommandLine,"(?i)(netsh\s+advfirewall\s+set\s+allprofiles\s+state\s+off|netsh\s+firewall\s+set\s+opmode\s+disable|Set-NetFirewallProfile\s+-Enabled\s+False|ufw\s+disable|systemctl\s+(stop|disable)\s+firewalld|iptables\s+-F|nft\s+flush\s+ruleset|setenforce\s+0)")
+    | table _time host User Image CommandLine

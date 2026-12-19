@@ -1,0 +1,129 @@
+title: Query-and-Response Harvesting Consistent With Proxy Model Training
+id: dd6568e4-6b11-5c23-9ade-6e18fb32a3d5
+status: experimental
+description: >
+  Detects a principal submitting a query set whose inputs are drawn from a broad, evenly
+  distributed sample space rather than from a task, with responses retained in volume. Training
+  a proxy model requires a labelled corpus of the target's outputs, which produces a
+  distinctive access pattern: wide input coverage, low repetition, and sustained volume over
+  days rather than a burst.
+references:
+  - https://atlas.mitre.org/techniques/AML.T0005
+  - https://atlas.mitre.org/techniques/AML.T0042
+author: EMO
+date: 2026-08-08
+modified: 2026-08-30
+tags:
+  - atlas.ai-attack-staging
+  - atlas.aml.t0005
+  - atlas.aml.t0042
+logsource:
+  product: ai_platform
+  service: llm_gateway
+detection:
+  selection:
+    event_type: 'llm.completion'
+  condition: selection
+  timeframe: 7d
+falsepositives:
+  - Legitimate benchmarking and evaluation programmes
+  - Synthetic data generation for internal training
+  - Research use approved by the model owner
+level: high
+fields:
+  - principal.user_id
+  - model.name
+  - query_count
+  - input_diversity
+  - days_active
+metadata:
+  ref: DE-ATL-0025
+  durability: behavioural
+  adversary_profile: [D2]
+  platforms: [LLM gateway]
+  environment_assumptions:
+    - "Query content hashes are retained for at least 12 months so that multi-week campaigns are visible"
+    - "Approved research and evaluation programmes are registered"
+  mitre:
+    framework: atlas
+    version: "current"
+    tactics:
+      - {id: AML.TA0001, name: AI Attack Staging}
+    techniques:
+      - {id: AML.T0005, name: "Create Proxy AI Model"}
+      - {id: AML.T0042, name: "Verify Attack"}
+  telemetry:
+    - source: "LLM gateway"
+      identifier: "DS-37 and DS-41 aggregated over long windows"
+      default_state: "not-present"
+      enabling_config: "docs/04 §8.1 and §8.3; the 12-month retention requirement in docs/04 §6 exists specifically for this class of detection"
+      fields_used: [principal, model.name, request.user_content_hash, request.user_content_length, response.content_hash, cost.input_tokens]
+      volume_class: high
+      retention_required_days: 365
+  false_positives:
+    - source: "Registered benchmarking and synthetic data generation"
+      frequency: "monthly"
+      discriminator: "The principal is registered for a research or evaluation programme with a documented scope"
+      handling: "Exclude registered programmes; require registration rather than inferring intent"
+  tuning:
+    permitted:
+      - "Exclusion of registered research and evaluation principals"
+    forbidden:
+      - "Do not exclude internal principals - internal proxy model training is still an IP loss and frequently unauthorised"
+      - "Do not shorten the analysis window below 7 days; the pattern is defined by sustained low-intensity volume that a 24-hour window cannot see"
+  severity_model:
+    base_impact: high
+    confidence: low
+    modifiers:
+      - "+2 if the target model is business critical"
+      - "+2 if the query rate is deliberately below the rate-limiting threshold, indicating awareness of the control"
+      - "+1 if input diversity is high while response retention is complete"
+  triage:
+    - step: 1
+      question: "Is the principal registered for a research or evaluation programme?"
+      data: "Research programme register"
+      if_yes: "Verify scope and volume against the registration, then close"
+      if_no: "Continue"
+    - step: 2
+      question: "What is the input distribution across the window - broad coverage or task-shaped?"
+      data: "Content hash and length distribution analysis"
+      if_yes: "Broad, evenly distributed coverage - escalate to PB-0012 as suspected proxy model training"
+      if_no: "Task-shaped - register the workload and close"
+    - step: 3
+      question: "Is the query rate suspiciously close to but below the rate limit?"
+      data: "Rate distribution over the window"
+      if_yes: "Indicates deliberate evasion of the control; escalate and consider suspending access"
+      if_no: "Apply rate limiting and monitor"
+  response:
+    playbook: playbooks/PB-0012-ai-system-compromise.md
+    soar_entrypoint: soar.playbooks.ai_staging.handle_proxy_training
+    automation_class: enrich
+  validation:
+    status: logic-reviewed
+    atomic_tests: []
+    independent_implementations: 0
+    notes: >
+      Logic reviewed against a synthetic 7-day query corpus generated to model both
+      extraction-shaped and task-shaped access. A live multi-week harvesting campaign was not
+      executed; the rule is therefore marked logic-reviewed rather than validated.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 90
+    last_reviewed: 2026-08-30
+  expressiveness:
+    sigma_complete: false
+    reason: "Requires multi-day distributional analysis"
+    authoritative_implementation: conversions.splunk
+conversions:
+  splunk: |
+    index=ai_gateway sourcetype=llm:completion earliest=-7d
+    | stats count AS query_count, dc('request.user_content_hash') AS distinct_inputs,
+            dc(date_mday) AS days_active, avg('request.user_content_length') AS avg_len,
+            stdev('request.user_content_length') AS stdev_len
+        by principal.user_id, model.name
+    | eval input_diversity=round(distinct_inputs/query_count,3)
+    | eval len_spread=round(stdev_len/(avg_len+1),3)
+    | where query_count >= 5000 AND input_diversity > 0.9 AND days_active >= 4 AND len_spread > 0.5
+    | lookup registered_research_principals principal AS principal.user_id OUTPUT registered
+    | where isnull(registered)
+    | table principal.user_id model.name query_count distinct_inputs input_diversity days_active

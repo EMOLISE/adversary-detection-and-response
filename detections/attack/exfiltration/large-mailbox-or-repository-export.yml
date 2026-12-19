@@ -1,0 +1,147 @@
+title: Bulk Export of Mailbox, SharePoint, or Source Repository Content
+id: 909387b4-2459-544d-86f3-3d07263e0521
+status: experimental
+description: >
+  Detects bulk export operations against mail, collaboration, and source control platforms -
+  compliance search exports, site content downloads, and repository cloning at volume. These
+  are administrative capabilities that produce complete copies of organisational data and are
+  used by adversaries once they hold privileged application access.
+references:
+  - https://attack.mitre.org/techniques/T1567/
+  - https://attack.mitre.org/techniques/T1114/002/
+author: EMO
+date: 2026-07-24
+modified: 2026-08-30
+tags:
+  - attack.exfiltration
+  - attack.collection
+  - attack.t1567
+  - attack.t1114.002
+logsource:
+  product: m365
+  service: unified_audit_log
+detection:
+  selection_compliance:
+    Operation:
+      - 'SearchExported'
+      - 'SearchExportDownloaded'
+      - 'NewComplianceSearch'
+      - 'New-ComplianceSearchAction'
+      - 'ViewedSearchExported'
+  selection_mailbox:
+    Operation:
+      - 'New-MailboxExportRequest'
+      - 'MailItemsAccessed'
+  selection_repo:
+    action:
+      - 'repo.download_zip'
+      - 'git.clone'
+      - 'repo.create_migration'
+      - 'org.export'
+  condition: selection_compliance or selection_mailbox or selection_repo
+falsepositives:
+  - Legal discovery and regulatory response
+  - Departing employee data handover
+  - Legitimate repository cloning by developers and CI systems
+level: high
+fields:
+  - UserId
+  - Operation
+  - ObjectId
+  - ClientIP
+  - ResultStatus
+metadata:
+  ref: DE-ATK-0064
+  durability: behavioural
+  adversary_profile: [A, B, C]
+  platforms: [M365, GitHub]
+  environment_assumptions:
+    - "Compliance and eDiscovery operations are restricted to a small named group"
+    - "Repository clone events are available in the audit stream"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0010, name: Exfiltration}
+      - {id: TA0009, name: Collection}
+    techniques:
+      - {id: T1567, name: "Exfiltration Over Web Service"}
+      - {id: T1114.002, name: "Email Collection: Remote Email Collection"}
+  telemetry:
+    - source: "Microsoft 365 unified audit log"
+      identifier: "Compliance search and mailbox export operations"
+      default_state: "enabled"
+      enabling_config: "Ensure the unified audit log is enabled tenant-wide and exported"
+      fields_used: [UserId, Operation, ObjectId, ClientIP, ResultStatus, Parameters]
+      volume_class: medium
+      retention_required_days: 365
+    - source: "GitHub Enterprise audit log"
+      identifier: "Git and repository events"
+      default_state: "partial"
+      enabling_config: "Enable Git events in the audit log stream; they are not included by default"
+      fields_used: [actor, repo, action, actor_ip, programmatic_access_type]
+      volume_class: medium
+      retention_required_days: 365
+  false_positives:
+    - source: "Legal discovery"
+      frequency: "monthly"
+      discriminator: "The operator is a member of the eDiscovery group and a legal matter reference exists"
+      handling: "Enrich with the legal matter register at triage; never suppress compliance export operations"
+    - source: "CI repository cloning"
+      frequency: "continuous"
+      discriminator: "Actor is a CI service account with programmatic access from the pipeline network"
+      handling: "Exclude CI service accounts paired with pipeline source networks"
+  tuning:
+    permitted:
+      - "Exclusion of CI service accounts paired with their source networks"
+    forbidden:
+      - "Do not suppress compliance search export operations for any principal - this capability is a complete data extraction path and its use must always be recorded and reviewed"
+      - "Do not exclude administrators"
+  severity_model:
+    base_impact: high
+    confidence: medium
+    modifiers:
+      - "+2 if the operator is not a member of the eDiscovery or compliance group"
+      - "+2 if no legal matter or ticket reference exists"
+      - "+1 if the export scope covers many mailboxes or the whole tenant"
+      - "+1 if the operator's account has other alerts within 7 days"
+  triage:
+    - step: 1
+      question: "Is the operator a member of the authorised compliance or eDiscovery group?"
+      data: "Group membership"
+      if_yes: "Continue to matter verification"
+      if_no: "Escalate to P1; unauthorised use of an export capability is a data breach path"
+    - step: 2
+      question: "Does a legal matter or ticket cover this export, and does its scope match?"
+      data: "Legal matter register, ticketing"
+      if_yes: "Verify scope alignment and close with a record"
+      if_no: "Escalate to PB-0010; preserve the export record and determine whether the data left the tenant"
+    - step: 3
+      question: "Was the exported package downloaded, and from where?"
+      data: "SearchExportDownloaded events, ClientIP"
+      if_yes: "Treat as confirmed exfiltration; begin the notification assessment in PB-0010"
+      if_no: "Delete the export, revoke the operator's compliance role pending investigation"
+  response:
+    playbook: playbooks/PB-0010-data-exfiltration.md
+    soar_entrypoint: soar.playbooks.exfiltration.handle_bulk_export
+    automation_class: contain-with-approval
+  validation:
+    status: validated
+    atomic_tests: ["CUSTOM-EX-004"]
+    independent_implementations: 2
+    notes: >
+      Validated in a lab tenant with a compliance search export and with a repository
+      archive download, confirming both audit paths produce the expected records.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 180
+    last_reviewed: 2026-08-30
+conversions:
+  sentinel_kql: |
+    OfficeActivity
+    | where Operation in ("SearchExported","SearchExportDownloaded","NewComplianceSearch","New-MailboxExportRequest")
+    | project TimeGenerated, UserId, Operation, ClientIP, OfficeObjectId, ResultStatus
+  splunk: |
+    index=o365 Operation IN ("SearchExported","SearchExportDownloaded","NewComplianceSearch","New-ComplianceSearchAction","New-MailboxExportRequest")
+    | lookup ediscovery_authorised principal AS UserId OUTPUT authorised
+    | table _time UserId Operation ObjectId ClientIP authorised

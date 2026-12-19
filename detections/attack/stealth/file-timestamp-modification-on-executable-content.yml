@@ -1,0 +1,120 @@
+title: File Creation Timestamp Modified on Executable or Script Content
+id: 760d531f-a7b8-50d6-b0c0-af4db41a9e50
+status: experimental
+description: >
+  Detects modification of a file's creation timestamp where the affected file is an
+  executable or script. Timestamp modification exists to defeat timeline analysis; almost
+  no legitimate software alters creation times on executable content after writing it, which
+  makes this a low-volume, high-fidelity signal.
+references:
+  - https://attack.mitre.org/techniques/T1070/006/
+author: EMO
+date: 2026-07-07
+modified: 2026-08-30
+tags:
+  - attack.stealth
+  - attack.t1070.006
+logsource:
+  product: windows
+  category: file_change
+detection:
+  selection:
+    EventID: 2
+  selection_ext:
+    TargetFilename|endswith:
+      - '.exe'
+      - '.dll'
+      - '.sys'
+      - '.ps1'
+      - '.bat'
+      - '.vbs'
+      - '.js'
+      - '.jar'
+      - '.scr'
+  condition: selection and selection_ext
+falsepositives:
+  - Archive extraction tools restoring original timestamps
+  - Backup and synchronisation software preserving metadata
+  - Build systems setting reproducible timestamps
+level: high
+fields:
+  - TargetFilename
+  - Image
+  - CreationUtcTime
+  - PreviousCreationUtcTime
+metadata:
+  ref: DE-ATK-0034
+  durability: technique
+  adversary_profile: [B]
+  platforms: [Windows]
+  environment_assumptions:
+    - "Sysmon FileCreateTime auditing (EID 2) is enabled"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0005, name: Stealth}
+    techniques:
+      - {id: T1070.006, name: "Indicator Removal: Timestomp"}
+  telemetry:
+    - source: "Sysmon"
+      identifier: "Event ID 2 (FileCreateTime changed)"
+      default_state: "not-installed"
+      enabling_config: "Add a FileCreateTime rule group; volume is low if scoped to executable extensions"
+      fields_used: [TargetFilename, Image, CreationUtcTime, PreviousCreationUtcTime]
+      volume_class: low
+      retention_required_days: 180
+  false_positives:
+    - source: "Archive extraction restoring timestamps"
+      frequency: "daily"
+      discriminator: "Writing process is an archive utility and the new timestamp is older but plausible"
+      handling: "Exclude by archive utility image path plus signer"
+    - source: "Synchronisation clients"
+      frequency: "continuous where deployed"
+      discriminator: "Writing process is the sync client and the affected path is inside a synchronised folder"
+      handling: "Exclude by image path plus synchronised root"
+  tuning:
+    permitted:
+      - "Exclusion of signed archive and synchronisation clients by path and signer"
+    forbidden:
+      - "Do not exclude timestamps set to match system binaries - matching a Windows build date is the classic timestomp signature"
+      - "Do not exclude by target directory"
+  severity_model:
+    base_impact: high
+    confidence: high
+    modifiers:
+      - "+2 if the new creation time predates the operating system installation date"
+      - "+2 if the new creation time matches a system file's timestamp exactly"
+      - "+1 if the modifying process is not a signed archive or synchronisation utility"
+  triage:
+    - step: 1
+      question: "What is the new timestamp, and is it plausible?"
+      data: "CreationUtcTime versus PreviousCreationUtcTime and OS install date"
+      if_yes: "Predates OS installation or matches a system binary exactly - escalate to PB-0004 at P1"
+      if_no: "Continue"
+    - step: 2
+      question: "Which process performed the modification?"
+      data: "Image field and signature"
+      if_yes: "Signed archive or sync utility - close as FP and record the exclusion"
+      if_no: "Collect the affected file and escalate; treat the host as compromised pending analysis"
+  response:
+    playbook: playbooks/PB-0004-endpoint-malware-execution.md
+    soar_entrypoint: soar.playbooks.stealth.handle_timestomp
+    automation_class: enrich
+  validation:
+    status: validated
+    atomic_tests: ["T1070.006-1"]
+    independent_implementations: 2
+    notes: >
+      Validated with a PowerShell SetCreationTime call and with a compiled utility calling
+      SetFileTime directly, confirming both produce the event.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 180
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=sysmon EventCode=2 TargetFilename IN ("*.exe","*.dll","*.sys","*.ps1","*.bat","*.vbs","*.js","*.jar","*.scr")
+    | eval delta=strptime(PreviousCreationUtcTime,"%Y-%m-%d %H:%M:%S.%3N")-strptime(CreationUtcTime,"%Y-%m-%d %H:%M:%S.%3N")
+    | where delta > 86400
+    | table _time host Image TargetFilename PreviousCreationUtcTime CreationUtcTime delta

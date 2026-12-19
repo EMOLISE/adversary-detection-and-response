@@ -1,0 +1,152 @@
+title: Large Archive Created From Multiple Source Directories and Followed by Outbound Transfer
+id: 8f3d2b02-6ad5-5605-9305-89e889054042
+status: experimental
+description: >
+  Detects creation of a large archive drawing on several directories, followed within a
+  short window by an outbound transfer of comparable volume from the same host. Staging
+  before exfiltration is a near-universal step because bulk transfer of many individual
+  files is slow and error-prone, and the staging-then-transfer pair is far more specific
+  than either half alone.
+references:
+  - https://attack.mitre.org/techniques/T1560/001/
+  - https://attack.mitre.org/techniques/T1074/001/
+author: EMO
+date: 2026-07-20
+modified: 2026-08-30
+tags:
+  - attack.collection
+  - attack.exfiltration
+  - attack.t1560.001
+  - attack.t1074.001
+logsource:
+  category: process_creation
+detection:
+  selection_archive:
+    Image|endswith:
+      - '\7z.exe'
+      - '\7za.exe'
+      - '\rar.exe'
+      - '\winrar.exe'
+      - '\tar.exe'
+      - '/tar'
+      - '/zip'
+      - '/gzip'
+    CommandLine|contains:
+      - ' a '
+      - ' -r'
+      - ' cf'
+      - ' czf'
+      - '-p'
+  selection_powershell_archive:
+    CommandLine|contains: 'Compress-Archive'
+  condition: selection_archive or selection_powershell_archive
+falsepositives:
+  - Backup and log collection processes
+  - Developers packaging build artefacts
+  - Support engineers collecting diagnostic bundles
+level: medium
+fields:
+  - Image
+  - CommandLine
+  - User
+  - ComputerName
+metadata:
+  ref: DE-ATK-0056
+  durability: behavioural
+  adversary_profile: [A, B, C]
+  platforms: [Windows, Linux]
+  environment_assumptions:
+    - "Process creation and network byte-count telemetry are correlatable on host and time"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0009, name: Collection}
+      - {id: TA0010, name: Exfiltration}
+    techniques:
+      - {id: T1560.001, name: "Archive Collected Data: Archive via Utility"}
+      - {id: T1074.001, name: "Data Staged: Local Data Staging"}
+  telemetry:
+    - source: "Sysmon / auditd"
+      identifier: "Process creation with arguments; file creation for the archive output"
+      default_state: "partial"
+      enabling_config: "docs/04 §3.1, §4.1"
+      fields_used: [Image, CommandLine, User, TargetFilename]
+      volume_class: high
+      retention_required_days: 90
+    - source: "Proxy or firewall"
+      identifier: "Outbound byte counts by host"
+      default_state: "enabled"
+      enabling_config: "Ensure byte counts are retained in the forwarded record; some syslog templates omit them"
+      fields_used: [src_ip, bytes_out, dest_host]
+      volume_class: very-high
+      retention_required_days: 90
+  false_positives:
+    - source: "Backup and diagnostic collection"
+      frequency: "daily"
+      discriminator: "Parent is a backup agent or support tool, and the output path is the standard collection directory"
+      handling: "Exclude by parent image path plus output directory"
+    - source: "Developer build packaging"
+      frequency: "continuous in engineering"
+      discriminator: "Host is in the engineering asset group and the source paths are build directories"
+      handling: "Reduce severity for engineering hosts; retain the transfer correlation"
+  tuning:
+    permitted:
+      - "Exclusion by parent image plus output directory for attested backup and support tooling"
+      - "Severity reduction for engineering asset groups"
+    forbidden:
+      - "Do not exclude password-protected archive creation - the -p flag is a meaningful signal, since backups rarely need per-archive passwords"
+      - "Do not exclude archives written to user profile directories"
+  severity_model:
+    base_impact: medium
+    confidence: low
+    modifiers:
+      - "+2 if an outbound transfer of comparable volume follows within 2 hours"
+      - "+2 if the archive is password-protected"
+      - "+1 if source paths span user profile, file share, and application data directories"
+      - "+1 if the account is under HR notice or has recently given notice (insider profile)"
+  triage:
+    - step: 1
+      question: "What were the archive's source paths, and do they span unrelated data stores?"
+      data: "Command line arguments, file access telemetry preceding the archive"
+      if_yes: "Breadth across unrelated stores indicates collection - escalate to PB-0010"
+      if_no: "Continue"
+    - step: 2
+      question: "Was there an outbound transfer of comparable volume within 2 hours?"
+      data: "Proxy and firewall byte counts for the host"
+      if_yes: "Escalate to P1 as suspected exfiltration; identify the destination and contain"
+      if_no: "Continue"
+    - step: 3
+      question: "Does the activity match an attested backup, support, or build process?"
+      data: "Parent process, output directory, tool inventory"
+      if_yes: "Close as FP-AttestedProcess"
+      if_no: "Escalate to Tier 2; preserve the archive"
+  response:
+    playbook: playbooks/PB-0010-data-exfiltration.md
+    soar_entrypoint: soar.playbooks.collection.handle_archive_staging
+    automation_class: enrich
+  validation:
+    status: validated
+    atomic_tests: ["T1560.001-1", "T1074.001-1"]
+    independent_implementations: 2
+    notes: >
+      Validated with a command-line archiver and with a PowerShell Compress-Archive call,
+      each followed by a lab outbound transfer, confirming the correlation.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 180
+    last_reviewed: 2026-08-30
+  expressiveness:
+    sigma_complete: false
+    reason: "Requires correlation between process events and network volume within a window"
+    authoritative_implementation: conversions.splunk
+conversions:
+  splunk: |
+    index=sysmon EventCode=1
+    | where match(CommandLine,"(?i)(7z(a)?(\.exe)?\s+a\s|rar(\.exe)?\s+a\s|tar\s+-?c[zjf]|Compress-Archive|zip\s+-r)")
+    | eval archive_time=_time
+    | join type=left host
+        [ search index=proxy earliest=-2h | stats sum(bytes_out) AS bytes_out by src_ip _time
+          | rename src_ip AS host ]
+    | where bytes_out > 104857600
+    | table archive_time host User Image CommandLine bytes_out

@@ -1,0 +1,144 @@
+title: Linux Audit Daemon Stopped, Rules Removed, or Logs Truncated
+id: a53bfb9e-06ab-55e4-a0f9-020e614aa1fe
+status: experimental
+description: >
+  Detects stopping the audit daemon, deleting audit rules, truncating audit or system logs,
+  and clearing shell history in a manner consistent with anti-forensics. Each of these is a
+  direct attack on the evidence base rather than on a control, and together they are among
+  the most reliable indicators of a hands-on-keyboard operator on a Linux host.
+references:
+  - https://attack.mitre.org/techniques/T1562/012/
+  - https://attack.mitre.org/techniques/T1070/002/
+  - https://attack.mitre.org/techniques/T1070/003/
+author: EMO
+date: 2026-07-11
+modified: 2026-08-30
+tags:
+  - attack.defense-impairment
+  - attack.t1562.012
+  - attack.t1070.002
+  - attack.t1070.003
+logsource:
+  product: linux
+  service: auditd
+detection:
+  selection_service:
+    CommandLine|contains:
+      - 'systemctl stop auditd'
+      - 'systemctl disable auditd'
+      - 'service auditd stop'
+      - 'auditctl -D'
+      - 'auditctl -e 0'
+  selection_logs:
+    CommandLine|contains:
+      - '> /var/log/audit/audit.log'
+      - 'rm -rf /var/log/audit'
+      - 'truncate -s 0 /var/log'
+      - '> /var/log/secure'
+      - '> /var/log/auth.log'
+      - 'journalctl --vacuum-time=1s'
+  selection_history:
+    CommandLine|contains:
+      - 'history -c'
+      - 'unset HISTFILE'
+      - 'export HISTFILESIZE=0'
+      - 'rm ~/.bash_history'
+      - 'ln -sf /dev/null ~/.bash_history'
+  condition: selection_service or selection_logs or selection_history
+falsepositives:
+  - Log rotation and disk space remediation by administrators
+  - Automated hardening scripts adjusting audit rules
+  - Users clearing their own shell history for benign reasons
+level: critical
+fields:
+  - exe
+  - argv
+  - auid
+  - uid
+metadata:
+  ref: DE-ATK-0041
+  durability: behavioural
+  adversary_profile: [A, B]
+  platforms: [Linux]
+  environment_assumptions:
+    - "auditd is configured immutable (-e 2) on tier-0 hosts so that rule removal requires a reboot"
+    - "Logs are forwarded off-host so that local truncation does not destroy the record"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0112, name: Defense Impairment}
+    techniques:
+      - {id: T1562.012, name: "Impair Defenses: Disable or Modify Linux Audit System"}
+      - {id: T1070.002, name: "Indicator Removal: Clear Linux or Mac System Logs"}
+      - {id: T1070.003, name: "Indicator Removal: Clear Command History"}
+  telemetry:
+    - source: "auditd"
+      identifier: "execve records and audit_config / audit_tools watch keys"
+      default_state: "partial"
+      enabling_config: "docs/04 §4.1 - the audit_config, audit_logs and audit_tools rules"
+      fields_used: [exe, argv, auid, uid, key, comm]
+      volume_class: medium
+      retention_required_days: 730
+  false_positives:
+    - source: "Disk space remediation"
+      frequency: "occasional"
+      discriminator: "A ticket exists, the host was in a disk-full state, and log rotation configuration was also changed"
+      handling: "Enrich with monitoring data on disk state at triage"
+    - source: "Users clearing their own history"
+      frequency: "weekly"
+      discriminator: "auid is a developer on a development host, and no other suspicious activity is present"
+      handling: "Reduce severity on development hosts; do not exclude on production"
+  tuning:
+    permitted:
+      - "Severity reduction for shell history clearing on development hosts"
+    forbidden:
+      - "Do not exclude auditd stop or auditctl -D on any host"
+      - "Do not exclude root; root is the expected context"
+      - "Do not exclude log truncation because a rotation job also runs - rotation does not truncate in place"
+  severity_model:
+    base_impact: critical
+    confidence: high
+    modifiers:
+      - "+2 if the host is production or tier-0"
+      - "+1 if multiple sub-selections fire within the same session"
+      - "+1 if the auditd service does not restart within 5 minutes"
+      - "-1 for history clearing alone on a development host"
+  triage:
+    - step: 1
+      question: "Which category fired - service tampering, log truncation, or history clearing?"
+      data: "The matched command line"
+      if_yes: "Service tampering or log truncation - P1, treat the host as compromised"
+      if_no: "History clearing alone - continue and correlate"
+    - step: 2
+      question: "What did the session do before the tampering?"
+      data: "Forwarded auditd records for the session ID prior to the event"
+      if_yes: "Reconstruct and scope; the tampering marks the end of the visible activity"
+      if_no: "The absence of prior records suggests the forwarding was already impaired - check the forwarder"
+    - step: 3
+      question: "How did the session originate?"
+      data: "sshd logs, sudo records, the process ancestry of the shell"
+      if_yes: "Identify the entry vector and pivot to the source host or account"
+      if_no: "Preserve the host for forensics and escalate to Tier 3"
+  response:
+    playbook: playbooks/PB-0004-endpoint-malware-execution.md
+    soar_entrypoint: soar.playbooks.defense_impairment.handle_linux_audit_tampering
+    automation_class: contain-auto
+  validation:
+    status: validated
+    atomic_tests: ["T1562.012-1", "T1070.003-1"]
+    independent_implementations: 2
+    notes: >
+      Validated by stopping auditd through systemctl and by deleting rules with auditctl -D
+      on a host with immutable mode disabled, and separately by truncating auth.log with a
+      shell redirect.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 90
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=linux sourcetype=linux:audit type=EXECVE
+    | eval cmd=mvjoin(argv," ")
+    | where match(cmd,"(?i)(systemctl\s+(stop|disable)\s+auditd|service\s+auditd\s+stop|auditctl\s+-[De]\s*0?|>\s*/var/log/(audit/audit\.log|secure|auth\.log)|rm\s+-rf\s+/var/log/audit|journalctl\s+--vacuum-time|history\s+-c|unset\s+HISTFILE|ln\s+-sf\s+/dev/null\s+~/\.bash_history)")
+    | table _time host auid uid exe cmd

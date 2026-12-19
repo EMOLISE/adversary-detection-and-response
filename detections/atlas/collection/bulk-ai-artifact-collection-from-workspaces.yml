@@ -1,0 +1,126 @@
+title: Bulk Collection of Model Artefacts, Datasets, and Notebooks From AI Workspaces
+id: 5f4200da-f21d-5c40-a9e2-db63dd249262
+status: experimental
+description: >
+  Detects a principal reading or copying a large number of AI artefacts - notebooks, datasets,
+  feature definitions, model files - across projects within a short window. AI workspaces
+  concentrate intellectual property and frequently hold weaker access controls than production
+  systems, which makes them an efficient collection target.
+references:
+  - https://atlas.mitre.org/techniques/AML.T0035
+  - https://atlas.mitre.org/techniques/AML.T0037
+author: EMO
+date: 2026-08-07
+modified: 2026-08-30
+tags:
+  - atlas.collection
+  - atlas.aml.t0035
+  - atlas.aml.t0037
+logsource:
+  product: ai_platform
+  service: workspace
+detection:
+  selection:
+    action:
+      - 'notebook.download'
+      - 'dataset.read'
+      - 'feature.export'
+      - 'artifact.read'
+  condition: selection
+  timeframe: 6h
+falsepositives:
+  - Data scientists working across several projects
+  - Migration and backup processes
+  - Platform maintenance
+level: medium
+fields:
+  - principal
+  - project
+  - artifact_type
+  - bytes
+metadata:
+  ref: DE-ATL-0024
+  durability: behavioural
+  adversary_profile: [D2, C]
+  platforms: [MLOps]
+  environment_assumptions:
+    - "Workspace access is audited with project attribution"
+    - "Project membership is resolvable so that cross-project access is measurable"
+  governance: requires_hr_legal_review
+  mitre:
+    framework: atlas
+    version: "current"
+    tactics:
+      - {id: AML.TA0009, name: Collection}
+    techniques:
+      - {id: AML.T0035, name: "AI Artifact Collection"}
+      - {id: AML.T0037, name: "Data from Local System"}
+  telemetry:
+    - source: "AI workspace platform"
+      identifier: "Artefact access audit events"
+      default_state: "partial"
+      enabling_config: "Enable workspace audit logging and forward to the SIEM; notebook platforms commonly log to a local database only"
+      fields_used: [principal, action, project, artifact_type, artifact_id, bytes, source_ip]
+      volume_class: medium
+      retention_required_days: 365
+  false_positives:
+    - source: "Cross-project data science work"
+      frequency: "weekly"
+      discriminator: "The principal is a member of the projects accessed"
+      handling: "Measure access outside project membership rather than raw volume"
+  tuning:
+    permitted:
+      - "Scoping to access outside the principal's project membership"
+      - "Exclusion of platform maintenance identities"
+    forbidden:
+      - "Do not exclude principals under notice"
+      - "Do not exclude platform administrators"
+  severity_model:
+    base_impact: medium
+    confidence: low
+    modifiers:
+      - "+3 if the principal is under notice"
+      - "+2 if access spans projects the principal is not a member of"
+      - "+2 if an outbound transfer follows from the same host"
+      - "+1 if the volume exceeds the principal's 30-day baseline substantially"
+  triage:
+    - step: 1
+      question: "Is the access within the principal's project membership?"
+      data: "Project membership records"
+      if_yes: "Compare against the principal's baseline; close if consistent"
+      if_no: "Continue under the insider procedure, engaging HR and legal before individual-level investigation"
+    - step: 2
+      question: "Is there corroborating staging or transfer activity?"
+      data: "Endpoint and proxy telemetry for the principal's host"
+      if_yes: "Escalate to PB-0011 with evidence preservation"
+      if_no: "Record and monitor"
+  response:
+    playbook: playbooks/PB-0011-insider-data-theft.md
+    soar_entrypoint: soar.playbooks.ai_collection.handle_artifact_collection
+    automation_class: observe
+  validation:
+    status: logic-reviewed
+    atomic_tests: []
+    independent_implementations: 0
+    notes: >
+      Logic reviewed against replayed workspace audit data with synthetic project membership.
+      Effectiveness depends on baseline quality and cannot be validated outside a production
+      estate.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 90
+    last_reviewed: 2026-08-30
+  expressiveness:
+    sigma_complete: false
+    reason: "Requires aggregation across projects with a membership comparison"
+    authoritative_implementation: conversions.splunk
+conversions:
+  splunk: |
+    index=mlops sourcetype=workspace:audit action IN ("notebook.download","dataset.read","feature.export","artifact.read")
+    | bin _time span=6h
+    | stats count AS accesses, dc(project) AS projects, sum(bytes) AS bytes, values(project) AS project_list
+        by _time, principal
+    | lookup project_membership principal OUTPUT member_projects
+    | eval outside=mvcount(mvfilter(NOT match(project_list, mvjoin(member_projects,"|"))))
+    | where accesses >= 50 OR outside >= 2
+    | table _time principal accesses projects outside bytes project_list

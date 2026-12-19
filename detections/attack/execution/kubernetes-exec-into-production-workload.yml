@@ -1,0 +1,133 @@
+title: Interactive Exec Into a Production Kubernetes Workload
+id: 62ff83ea-f43e-5c21-b35b-26ca7b7b6d78
+status: experimental
+description: >
+  Detects pods/exec, pods/attach, and pods/portforward requests against workloads in
+  production namespaces. Interactive access to a running production container bypasses the
+  immutable-infrastructure model, is rarely necessary in a mature platform, and is a
+  standard step in container-based intrusion.
+references:
+  - https://attack.mitre.org/techniques/T1609/
+  - https://attack.mitre.org/techniques/T1610/
+author: EMO
+date: 2026-06-27
+modified: 2026-08-30
+tags:
+  - attack.execution
+  - attack.t1609
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  selection:
+    objectRef.subresource:
+      - 'exec'
+      - 'attach'
+      - 'portforward'
+    verb:
+      - 'create'
+      - 'connect'
+  condition: selection
+falsepositives:
+  - Platform engineers debugging incidents through approved break-glass procedures
+  - Vendor support sessions
+  - Automated debugging tooling in non-production namespaces
+level: medium
+fields:
+  - user.username
+  - objectRef.namespace
+  - objectRef.name
+  - objectRef.subresource
+  - sourceIPs
+metadata:
+  ref: DE-ATK-0017
+  durability: behavioural
+  adversary_profile: [A, B]
+  platforms: [Kubernetes]
+  environment_assumptions:
+    - "Kubernetes audit logging is enabled with the policy in docs/04 §5.3"
+    - "Namespaces are labelled with an environment classification"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0002, name: Execution}
+    techniques:
+      - {id: T1609, name: "Container Administration Command"}
+  telemetry:
+    - source: "Kubernetes API server"
+      identifier: "Audit log, RequestResponse level for pods/exec"
+      default_state: "disabled"
+      enabling_config: "Apply the audit policy in docs/04 §5.3 and route the audit log to the SIEM; managed clusters require the control-plane logging option to be enabled"
+      fields_used: [user.username, user.groups, verb, objectRef, sourceIPs, responseStatus]
+      volume_class: very-high
+      retention_required_days: 90
+  false_positives:
+    - source: "Approved break-glass debugging"
+      frequency: "weekly"
+      discriminator: "A change or incident record exists covering the time window, and the principal holds the break-glass role"
+      handling: "Enrich with the ticketing system at triage; do not suppress"
+    - source: "Non-production debugging"
+      frequency: "daily"
+      discriminator: "Namespace environment label is not production"
+      handling: "Scope the rule to production-labelled namespaces"
+  tuning:
+    permitted:
+      - "Scoping to production-labelled namespaces"
+      - "Suppression where a matching approved change record exists"
+    forbidden:
+      - "Do not exclude the platform engineering group; compromised platform credentials are the primary path to this action"
+      - "Do not exclude service accounts - a service account performing exec is more suspicious, not less"
+  severity_model:
+    base_impact: medium
+    confidence: medium
+    modifiers:
+      - "+2 if the principal is a service account rather than a human user"
+      - "+1 if the namespace handles regulated data"
+      - "+1 if no change or incident record covers the window"
+      - "+1 if the source IP is outside the platform administration network"
+      - "-1 if a matching approved change record exists"
+  triage:
+    - step: 1
+      question: "Is the principal a human user or a service account?"
+      data: "user.username and user.groups from the audit record"
+      if_yes: "Service account - escalate immediately; service accounts have no legitimate need for interactive exec"
+      if_no: "Continue"
+    - step: 2
+      question: "Does an approved change or incident record cover this action?"
+      data: "Ticketing system query on principal, namespace, and time"
+      if_yes: "Verify the record content matches the workload accessed, then close"
+      if_no: "Continue"
+    - step: 3
+      question: "What commands were executed inside the container?"
+      data: "Runtime sensor process telemetry for the pod, or the audit RequestResponse body"
+      if_yes: "Discovery, credential access, or egress - escalate to PB-0007 and isolate the workload"
+      if_no: "Contact the principal for confirmation; if unconfirmed, escalate"
+  response:
+    playbook: playbooks/PB-0007-cloud-and-container-compromise.md
+    soar_entrypoint: soar.playbooks.execution.handle_container_exec
+    automation_class: enrich
+  validation:
+    status: validated
+    atomic_tests: ["CUSTOM-EX-002"]
+    independent_implementations: 2
+    notes: >
+      Validated in a lab cluster with kubectl exec and with a direct API call to the exec
+      subresource using a service account token, confirming both produce the audit record.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 180
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=k8s_audit objectRef.subresource IN ("exec","attach","portforward")
+    | lookup namespace_environment namespace AS objectRef.namespace OUTPUT environment
+    | where environment="production"
+    | eval principal_type=if(like(user.username,"system:serviceaccount:%"),"serviceaccount","user")
+    | table _time user.username principal_type objectRef.namespace objectRef.name objectRef.subresource sourceIPs
+  sentinel_kql: |
+    KubeAudit_CL
+    | where ObjectRef_subresource_s in ("exec","attach","portforward")
+    | extend PrincipalType = iff(User_username_s startswith "system:serviceaccount:", "serviceaccount", "user")
+    | lookup kind=leftouter NamespaceEnvironment on $left.ObjectRef_namespace_s == $right.Namespace
+    | where Environment == "production"

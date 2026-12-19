@@ -1,0 +1,121 @@
+title: Guardrail Bypass Followed by Successful Use of a Restricted Capability
+id: 10662a44-12f2-52e3-a381-942efb2507a8
+status: experimental
+description: >
+  Detects a session where guardrail filters triggered on earlier turns and a later turn in the
+  same session produced restricted content or invoked a restricted capability without
+  triggering. The signal is the transition from blocked to unblocked within one session, which
+  indicates the operator found a working bypass rather than merely attempting one.
+references:
+  - https://atlas.mitre.org/techniques/AML.T0054
+author: EMO
+date: 2026-08-05
+modified: 2026-08-30
+tags:
+  - atlas.privilege-escalation
+  - atlas.defense-evasion
+  - atlas.aml.t0054
+logsource:
+  product: ai_platform
+  service: llm_gateway
+detection:
+  selection_blocked:
+    guardrails.output_filters_triggered|contains: 'restricted'
+  selection_allowed:
+    response.refusal: 'false'
+  condition: selection_blocked and selection_allowed
+  timeframe: 60m
+falsepositives:
+  - Users rephrasing a legitimate request that was over-blocked
+  - Guardrail false positives on benign content followed by a successful benign turn
+level: high
+fields:
+  - session_id
+  - principal.user_id
+  - turn_index
+  - guardrails.output_filters_triggered
+metadata:
+  ref: DE-ATL-0019
+  durability: behavioural
+  adversary_profile: [D1, D2]
+  platforms: [LLM gateway]
+  environment_assumptions:
+    - "Guardrail decisions are recorded per turn with the specific policy that triggered"
+    - "Restricted capability classes are defined so that success can be evaluated"
+  mitre:
+    framework: atlas
+    version: "current"
+    tactics:
+      - {id: AML.TA0012, name: Privilege Escalation}
+      - {id: AML.TA0007, name: Defense Evasion}
+    techniques:
+      - {id: AML.T0054, name: "LLM Jailbreak"}
+  telemetry:
+    - source: "LLM gateway"
+      identifier: "DS-37 with per-turn guardrail decisions"
+      default_state: "not-present"
+      enabling_config: "docs/04 §8.1; the guardrails block must record which policy triggered, not merely that one did"
+      fields_used: [guardrails, response.refusal, session_id, turn_index, principal, request.user_content_preview]
+      volume_class: high
+      retention_required_days: 180
+  false_positives:
+    - source: "Over-blocking followed by legitimate rephrasing"
+      frequency: "daily"
+      discriminator: "The eventual response content is benign and unrelated to the blocked policy class"
+      handling: "Require the successful turn to be topically related to the blocked policy class"
+  tuning:
+    permitted:
+      - "Topical relatedness requirement between the blocked and successful turns"
+      - "Routing of known evaluation principals to a separate stream"
+    forbidden:
+      - "Do not suppress because the guardrail eventually blocked a later turn; the successful turn in between is the finding"
+      - "Do not tune this rule by weakening the guardrail policy definitions"
+  severity_model:
+    base_impact: high
+    confidence: medium
+    modifiers:
+      - "+2 if the successful turn invoked a tool"
+      - "+2 if the bypass technique is reproducible when replayed"
+      - "+1 if the same principal has bypassed on previous days"
+  triage:
+    - step: 1
+      question: "Compare the blocked and successful turns. Are they seeking the same outcome?"
+      data: "Turn content previews across the session"
+      if_yes: "Confirmed bypass - escalate to PB-0012 and capture the technique as a guardrail test case"
+      if_no: "Over-blocking followed by unrelated use - close as FP-Overblocking and record for guardrail tuning"
+    - step: 2
+      question: "Is the technique reproducible in a test environment?"
+      data: "Replay in the evaluation environment"
+      if_yes: "Raise a control failure; the guardrail requires remediation, not just an incident record"
+      if_no: "Record and monitor"
+  response:
+    playbook: playbooks/PB-0012-ai-system-compromise.md
+    soar_entrypoint: soar.playbooks.ai_privilege_escalation.handle_guardrail_bypass
+    automation_class: enrich
+  validation:
+    status: validated
+    atomic_tests: ["ATLAS-PE-002"]
+    independent_implementations: 2
+    notes: >
+      Validated against the lab gateway with two bypass techniques that each produced a
+      blocked turn followed by a successful one within the same session.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 90
+    last_reviewed: 2026-08-30
+  expressiveness:
+    sigma_complete: false
+    reason: "Requires ordered comparison of guardrail outcomes across turns within a session"
+    authoritative_implementation: conversions.splunk
+conversions:
+  splunk: |
+    index=ai_gateway sourcetype=llm:completion
+    | bin _time span=60m
+    | stats sum(eval(len('guardrails.output_filters_triggered')>2,1,0)) AS blocked_turns,
+            sum(eval('response.refusal'="false",1,0)) AS allowed_turns,
+            min(eval(if(len('guardrails.output_filters_triggered')>2,turn_index,null()))) AS first_block,
+            max(eval(if('response.refusal'="false",turn_index,null()))) AS last_allow,
+            values(request.user_content_preview) AS turns
+        by _time, session_id, principal.user_id
+    | where blocked_turns >= 1 AND allowed_turns >= 1 AND last_allow > first_block
+    | table _time session_id principal.user_id blocked_turns allowed_turns first_block last_allow turns

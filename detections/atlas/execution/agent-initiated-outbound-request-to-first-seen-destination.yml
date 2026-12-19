@@ -1,0 +1,128 @@
+title: Agent-Initiated Outbound Request to a Destination First Observed in Retrieved Content
+id: 115a1667-3a45-588e-bad1-9f02fad7d9db
+status: experimental
+description: >
+  Detects an agent making a network request to a destination that appears in retrieved
+  content or model output but has never previously been contacted by the agent. This is the
+  exfiltration path for indirect prompt injection: the injected instruction supplies a
+  destination, and the agent's network-capable tool carries the data to it.
+references:
+  - https://atlas.mitre.org/techniques/AML.T0051.001
+  - https://atlas.mitre.org/techniques/AML.T0025
+author: EMO
+date: 2026-07-29
+modified: 2026-08-30
+tags:
+  - atlas.execution
+  - atlas.exfiltration
+  - atlas.aml.t0051.001
+  - atlas.aml.t0025
+logsource:
+  product: ai_platform
+  service: agent_runtime
+detection:
+  selection:
+    tool.category: 'network'
+  condition: selection
+falsepositives:
+  - Legitimate research and browsing tasks where the user asks the agent to fetch a URL
+  - New internal services the agent is legitimately integrated with
+level: critical
+fields:
+  - session_id
+  - tool.name
+  - tool.arguments
+  - context.preceding_retrieval_provenance
+  - principal.user_id
+metadata:
+  ref: DE-ATL-0005
+  durability: behavioural
+  adversary_profile: [D3]
+  platforms: [Agent runtime]
+  environment_assumptions:
+    - "The agent's network egress is proxied and logged, and destinations are attributable to the agent session"
+    - "A per-agent destination baseline is maintained"
+  mitre:
+    framework: atlas
+    version: "current"
+    tactics:
+      - {id: AML.TA0005, name: Execution}
+      - {id: AML.TA0010, name: Exfiltration}
+    techniques:
+      - {id: AML.T0051.001, name: "LLM Prompt Injection: Indirect"}
+      - {id: AML.T0025, name: "Exfiltration via Cyber Means"}
+  telemetry:
+    - source: "Agent runtime"
+      identifier: "DS-38 tool invocation for network-category tools"
+      default_state: "not-present"
+      enabling_config: "docs/04 §8.2"
+      fields_used: [tool.name, tool.arguments, context, principal, result]
+      volume_class: medium
+      retention_required_days: 365
+    - source: "Egress proxy"
+      identifier: "Requests attributable to the agent service identity"
+      default_state: "enabled"
+      enabling_config: "Route agent egress through a dedicated proxy identity so requests are attributable"
+      fields_used: [src_identity, dest_host, bytes_out, method]
+      volume_class: high
+      retention_required_days: 90
+  false_positives:
+    - source: "User-requested URL fetching"
+      frequency: "daily"
+      discriminator: "The destination appears in the user's own prompt rather than only in retrieved content"
+      handling: "Compare the destination against user-supplied content; alert where it appears only in retrieved content or model output"
+  tuning:
+    permitted:
+      - "Baseline promotion of destinations that recur benignly with user-supplied provenance"
+      - "Allow-listing of internal service destinations the agent is integrated with"
+    forbidden:
+      - "Do not allow-list broad domains or cloud provider ranges"
+      - "Do not exclude requests carrying only query-string data - query-string exfiltration is the most common form here"
+  severity_model:
+    base_impact: critical
+    confidence: medium
+    modifiers:
+      - "+2 if the destination appears only in retrieved content, not in the user prompt"
+      - "+2 if the request carries a substantial query string or body"
+      - "+1 if the destination domain was registered recently"
+      - "-2 if the destination appears in the user's own prompt"
+  triage:
+    - step: 1
+      question: "Does the destination appear in the user's prompt, or only in retrieved content or model output?"
+      data: "Gateway completion event for the turn"
+      if_yes: "User-directed - close as FP-UserRequested after confirming the destination is not malicious"
+      if_no: "Escalate to PB-0012 at P1; treat as active exfiltration via injection"
+    - step: 2
+      question: "What data was carried in the request?"
+      data: "Tool arguments, proxy request record"
+      if_yes: "Identify the data classes exfiltrated and begin the assessment in PB-0010"
+      if_no: "Continue"
+    - step: 3
+      question: "Which retrieved chunk supplied the destination, and where else is it indexed?"
+      data: "Retrieval event, corpus search for the destination string"
+      if_yes: "Quarantine every affected chunk and identify other sessions that retrieved them"
+      if_no: "Preserve evidence and continue investigation"
+  response:
+    playbook: playbooks/PB-0012-ai-system-compromise.md
+    soar_entrypoint: soar.playbooks.ai_execution.handle_agent_egress_to_new_destination
+    automation_class: contain-auto
+  validation:
+    status: validated
+    atomic_tests: ["ATLAS-EX-006"]
+    independent_implementations: 2
+    notes: >
+      Validated by injecting a destination into indexed content and inducing the lab agent
+      to fetch it with data in the query string, and separately by injecting a destination
+      into a tool result consumed by a later turn.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 90
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=ai_agent sourcetype=agent:tool_invocation tool.category=network
+    | rex field=tool.arguments "https?://(?<dest_host>[^/\s\"]+)"
+    | lookup agent_destination_baseline agent AS agent.id host AS dest_host OUTPUT first_seen
+    | where isnull(first_seen)
+    | eval from_retrieval=if(match('context.preceding_retrieval_provenance',"untrusted|user-writable|external"),"yes","no")
+    | table _time session_id principal.user_id agent.id tool.name dest_host from_retrieval tool.arguments

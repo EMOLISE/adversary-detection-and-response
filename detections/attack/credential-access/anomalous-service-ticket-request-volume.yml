@@ -1,0 +1,144 @@
+title: Anomalous Volume of Kerberos Service Ticket Requests by a Single Principal
+id: 778b719d-7d58-51ec-85f3-bdea5738b857
+status: experimental
+description: >
+  Detects a principal requesting service tickets for an unusually large number of distinct
+  service principal names within a short window. Kerberoasting requires the adversary to
+  request tickets for the accounts they intend to crack, so the volumetric relationship
+  between one principal and many distinct SPNs is an invariant of the technique regardless
+  of encryption type or tooling.
+references:
+  - https://attack.mitre.org/techniques/T1558/003/
+author: EMO
+date: 2026-07-13
+modified: 2026-08-30
+tags:
+  - attack.credential-access
+  - attack.t1558.003
+logsource:
+  product: windows
+  service: security
+detection:
+  selection:
+    EventID: 4769
+    TicketOptions|startswith: '0x4'
+  filter_machine:
+    ServiceName|endswith: '$'
+  filter_krbtgt:
+    ServiceName: 'krbtgt'
+  condition: selection and not filter_machine and not filter_krbtgt
+  timeframe: 30m
+falsepositives:
+  - Vulnerability scanners performing credentialed Active Directory assessment
+  - Service accounts legitimately connecting to many services
+  - Directory audit and inventory tooling
+level: high
+fields:
+  - TargetUserName
+  - ServiceName
+  - TicketEncryptionType
+  - IpAddress
+metadata:
+  ref: DE-ATK-0044
+  durability: behavioural
+  adversary_profile: [A, B]
+  platforms: [Active Directory]
+  environment_assumptions:
+    - "Kerberos service ticket operations are audited on domain controllers"
+    - "A per-principal baseline of distinct SPN requests is maintained"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0006, name: Credential Access}
+    techniques:
+      - {id: T1558.003, name: "Steal or Forge Kerberos Tickets: Kerberoasting"}
+  telemetry:
+    - source: "Windows Security log (domain controllers)"
+      identifier: "EventID 4769 (Kerberos service ticket requested)"
+      default_state: "partial"
+      enabling_config: "Advanced Audit Policy > Account Logon > Audit Kerberos Service Ticket Operations = Success"
+      fields_used: [TargetUserName, ServiceName, TicketEncryptionType, TicketOptions, IpAddress, Status]
+      volume_class: high
+      retention_required_days: 180
+  false_positives:
+    - source: "Credentialed AD scanning"
+      frequency: "weekly"
+      discriminator: "The requesting principal is the scanner service account and the source address is in the scanner range"
+      handling: "Exclude by account plus source address, time-limited to scan windows"
+    - source: "Broadly connected service accounts"
+      frequency: "daily"
+      discriminator: "The principal has a stable 30-day baseline of the same SPN set"
+      handling: "Alert on deviation from the per-principal baseline rather than on an absolute count"
+  tuning:
+    permitted:
+      - "Per-principal baselining so that genuinely broad service accounts do not alert on their normal set"
+      - "Time-limited exclusion of the scanner account paired with its source address"
+    forbidden:
+      - "Do not restrict the rule to RC4 tickets - modern tooling requests AES, and an RC4-only rule is trivially evaded"
+      - "Do not exclude accounts merely because they are service accounts"
+  severity_model:
+    base_impact: high
+    confidence: medium
+    modifiers:
+      - "+2 if any requested ticket used RC4 encryption while the target account supports AES"
+      - "+1 if the requesting principal is a standard user account"
+      - "+1 if the requested SPNs include accounts with privileged group membership"
+      - "+1 if the source address is a workstation"
+  triage:
+    - step: 1
+      question: "How many distinct SPNs were requested, and how does that compare with the principal's 30-day baseline?"
+      data: "4769 aggregation by TargetUserName, per-principal baseline"
+      if_yes: "Substantial deviation from baseline - continue at high priority"
+      if_no: "Within baseline - close as FP-NormalServiceAccount"
+    - step: 2
+      question: "Was RC4 requested where the target account supports AES?"
+      data: "TicketEncryptionType, msDS-SupportedEncryptionTypes on target accounts"
+      if_yes: "Deliberate downgrade for offline cracking - escalate to PB-0009 at P1"
+      if_no: "Continue; AES kerberoasting is still viable and still an incident"
+    - step: 3
+      question: "Which accounts were targeted, and are any privileged?"
+      data: "Group membership of the SPN-holding accounts"
+      if_yes: "Reset those service account passwords with high-entropy values and prioritise by privilege"
+      if_no: "Reset targeted service account passwords and continue PB-0009"
+  response:
+    playbook: playbooks/PB-0009-active-directory-compromise.md
+    soar_entrypoint: soar.playbooks.credential_access.handle_kerberoasting
+    automation_class: contain-with-approval
+  validation:
+    status: validated
+    atomic_tests: ["T1558.003-1", "T1558.003-4"]
+    independent_implementations: 2
+    notes: >
+      Validated with two independent ticket-request implementations, one requesting RC4 and
+      one requesting AES, confirming the volumetric logic detects both and that an
+      encryption-type-based rule would have missed the second.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 180
+    last_reviewed: 2026-08-30
+  expressiveness:
+    sigma_complete: false
+    reason: "Requires distinct-count aggregation over a sliding window compared against a per-principal baseline"
+    authoritative_implementation: conversions.splunk
+conversions:
+  splunk: |
+    index=wineventlog EventCode=4769 TicketOptions="0x4*"
+      NOT ServiceName="*$" NOT ServiceName="krbtgt"
+    | bin _time span=30m
+    | stats dc(ServiceName) AS distinct_spns, values(ServiceName) AS spns,
+            values(TicketEncryptionType) AS enc_types, values(IpAddress) AS sources
+        by TargetUserName, _time
+    | lookup spn_request_baseline principal AS TargetUserName OUTPUT baseline_p95
+    | eval baseline_p95=coalesce(baseline_p95, 5)
+    | where distinct_spns > (baseline_p95 * 3) AND distinct_spns >= 8
+    | eval rc4_used=if(match(mvjoin(enc_types,","),"0x17"),"yes","no")
+    | table _time TargetUserName distinct_spns baseline_p95 rc4_used sources spns
+  sentinel_kql: |
+    SecurityEvent
+    | where EventID == 4769 and TicketOptions startswith "0x4"
+    | where ServiceName !endswith "$" and ServiceName != "krbtgt"
+    | summarize DistinctSPNs = dcount(ServiceName), SPNs = make_set(ServiceName, 50),
+                EncTypes = make_set(TicketEncryptionType, 5), Sources = make_set(IpAddress, 10)
+              by TargetUserName, bin(TimeGenerated, 30m)
+    | where DistinctSPNs >= 8

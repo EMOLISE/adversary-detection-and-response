@@ -1,0 +1,141 @@
+title: Mailbox Forwarding, Inbox Rule, or Delegation Configured Toward an External Recipient
+id: 84059ffb-3f0f-52df-b2f7-30ea10a6ee0b
+status: experimental
+description: >
+  Detects configuration of mail forwarding, an inbox rule that moves or deletes messages
+  matching security-relevant keywords, or delegation of mailbox access, where the outcome
+  routes mail outside the organisation. This is the standard collection and evasion step
+  following business email compromise.
+references:
+  - https://attack.mitre.org/techniques/T1114/003/
+  - https://attack.mitre.org/techniques/T1114/002/
+  - https://attack.mitre.org/techniques/T1564/008/
+author: EMO
+date: 2026-07-20
+modified: 2026-08-30
+tags:
+  - attack.collection
+  - attack.stealth
+  - attack.t1114.003
+  - attack.t1114.002
+  - attack.t1564.008
+logsource:
+  product: m365
+  service: unified_audit_log
+detection:
+  selection_ops:
+    Operation:
+      - 'New-InboxRule'
+      - 'Set-InboxRule'
+      - 'UpdateInboxRules'
+      - 'Set-Mailbox'
+      - 'Add-MailboxPermission'
+      - 'Add-RecipientPermission'
+  selection_indicators:
+    Parameters|contains:
+      - 'ForwardTo'
+      - 'ForwardAsAttachmentTo'
+      - 'RedirectTo'
+      - 'DeliverToMailboxAndForward'
+      - 'MoveToFolder'
+      - 'MarkAsRead'
+      - 'DeleteMessage'
+  condition: selection_ops and selection_indicators
+falsepositives:
+  - Users legitimately forwarding mail during leave
+  - Shared mailbox delegation as part of normal operations
+  - Rules created by mail management add-ins
+level: high
+fields:
+  - UserId
+  - Operation
+  - Parameters
+  - ClientIP
+  - ObjectId
+metadata:
+  ref: DE-ATK-0057
+  durability: behavioural
+  adversary_profile: [A, C]
+  platforms: [M365]
+  environment_assumptions:
+    - "The unified audit log is enabled and exported"
+    - "External forwarding is restricted by policy, so that its configuration is exceptional"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0009, name: Collection}
+      - {id: TA0005, name: Stealth}
+    techniques:
+      - {id: T1114.003, name: "Email Collection: Email Forwarding Rule"}
+      - {id: T1114.002, name: "Email Collection: Remote Email Collection"}
+      - {id: T1564.008, name: "Hide Artifacts: Email Hiding Rules"}
+  telemetry:
+    - source: "Microsoft 365 unified audit log"
+      identifier: "Exchange mailbox operations"
+      default_state: "enabled"
+      enabling_config: "Ensure mailbox auditing is enabled for all mailboxes and the unified audit log is exported to the SIEM"
+      fields_used: [UserId, Operation, Parameters, ClientIP, ObjectId, ResultStatus]
+      volume_class: high
+      retention_required_days: 365
+  false_positives:
+    - source: "Leave forwarding and shared mailbox delegation"
+      frequency: "weekly"
+      discriminator: "The forwarding target is internal, or the delegation is to a colleague in the same department with a matching ticket"
+      handling: "Restrict alerting to external targets and to rules that hide messages"
+  tuning:
+    permitted:
+      - "Suppression of internal-only forwarding without message-hiding actions"
+    forbidden:
+      - "Do not exclude rules that move messages to deleted items, RSS feeds, or archive folders while marking read - that combination exists to hide security notifications"
+      - "Do not exclude by user; the compromised mailbox is the one where this appears"
+  severity_model:
+    base_impact: high
+    confidence: medium
+    modifiers:
+      - "+2 if the forwarding destination is an external domain"
+      - "+2 if the rule filters on keywords such as invoice, payment, bank, password, or the security team's address"
+      - "+1 if the change was made from an unfamiliar source address"
+      - "+1 if the mailbox belongs to finance, executive, or IT staff"
+  triage:
+    - step: 1
+      question: "Is the forwarding or redirection target external?"
+      data: "Parameters field, accepted domain list"
+      if_yes: "Escalate to PB-0003 at P1; remove the rule after preserving it"
+      if_no: "Continue"
+    - step: 2
+      question: "Does the rule filter on financial or security keywords, or hide messages?"
+      data: "Rule conditions and actions in Parameters"
+      if_yes: "Treat as confirmed BEC evasion; escalate and search for related fraudulent activity"
+      if_no: "Continue"
+    - step: 3
+      question: "Was the change made from a source consistent with the user's normal activity?"
+      data: "ClientIP, sign-in baseline for the user"
+      if_yes: "Contact the user to confirm; close if confirmed"
+      if_no: "Treat the account as compromised; revoke sessions and continue PB-0003"
+  response:
+    playbook: playbooks/PB-0003-credential-compromise.md
+    soar_entrypoint: soar.playbooks.collection.handle_mail_forwarding_rule
+    automation_class: contain-auto
+  validation:
+    status: validated
+    atomic_tests: ["CUSTOM-CO-001"]
+    independent_implementations: 2
+    notes: >
+      Validated in a lab tenant by creating a forwarding rule through the web client and by
+      creating an equivalent rule through PowerShell, confirming both are captured.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 180
+    last_reviewed: 2026-08-30
+conversions:
+  sentinel_kql: |
+    OfficeActivity
+    | where Operation in ("New-InboxRule","Set-InboxRule","UpdateInboxRules","Set-Mailbox","Add-MailboxPermission")
+    | where Parameters has_any ("ForwardTo","ForwardAsAttachmentTo","RedirectTo","DeliverToMailboxAndForward","DeleteMessage","MoveToFolder")
+    | extend External = Parameters matches regex @"(?i)@(?!example\.com)[a-z0-9.-]+\.[a-z]{2,}"
+    | project TimeGenerated, UserId, Operation, ClientIP, Parameters, External
+  splunk: |
+    index=o365 Operation IN ("New-InboxRule","Set-InboxRule","UpdateInboxRules","Set-Mailbox","Add-MailboxPermission")
+    | search Parameters IN ("*ForwardTo*","*RedirectTo*","*DeliverToMailboxAndForward*","*DeleteMessage*","*MoveToFolder*")
+    | table _time UserId Operation ClientIP Parameters

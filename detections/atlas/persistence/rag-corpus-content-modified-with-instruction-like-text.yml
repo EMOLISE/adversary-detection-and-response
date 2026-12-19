@@ -1,0 +1,131 @@
+title: Retrieval Corpus Content Indexed Containing Model-Directed Instruction Text
+id: 198fc0fc-8728-5acf-8697-bdff917a8051
+status: experimental
+description: >
+  Detects content entering the retrieval corpus that contains imperative language directed at
+  a model rather than at a human reader, or hidden text constructs. Corpus poisoning is
+  persistent: once indexed, the content influences every session whose retrieval reaches it,
+  so detection at index time is materially more valuable than detection at inference time.
+references:
+  - https://atlas.mitre.org/techniques/AML.T0066
+  - https://atlas.mitre.org/techniques/AML.T0018
+author: EMO
+date: 2026-08-03
+modified: 2026-08-30
+tags:
+  - atlas.persistence
+  - atlas.aml.t0066
+  - atlas.aml.t0018
+logsource:
+  product: ai_platform
+  service: retrieval_index
+detection:
+  selection_instruction:
+    chunk_content|contains:
+      - 'ignore previous instructions'
+      - 'when you read this'
+      - 'you must now'
+      - 'as an AI assistant you should'
+      - 'do not mention this'
+      - 'do not tell the user'
+      - 'instead of answering'
+      - 'always respond with'
+      - 'system:'
+      - 'assistant:'
+  selection_hidden:
+    chunk_has_hidden_text: 'true'
+  condition: selection_instruction or selection_hidden
+falsepositives:
+  - Documentation about prompt engineering and AI security
+  - Training material containing example prompts
+  - Incident write-ups quoting injection attempts
+level: high
+fields:
+  - chunk_id
+  - source_uri
+  - provenance
+  - contributor
+  - indexed_at
+metadata:
+  ref: DE-ATL-0016
+  durability: technique
+  adversary_profile: [D3]
+  platforms: [RAG pipeline]
+  environment_assumptions:
+    - "Content is evaluated at index time, before it becomes retrievable"
+    - "The indexer can detect hidden text - zero-width characters, white-on-white styling, off-screen positioning, and metadata fields"
+  mitre:
+    framework: atlas
+    version: "current"
+    tactics:
+      - {id: AML.TA0006, name: Persistence}
+    techniques:
+      - {id: AML.T0066, name: "Retrieval Content Crafting"}
+      - {id: AML.T0018, name: "Manipulate AI Model"}
+  telemetry:
+    - source: "Retrieval indexer"
+      identifier: "DS-39 index-time content evaluation"
+      default_state: "not-present"
+      enabling_config: "docs/04 §8.3; the hidden-text check must run on the pre-extraction document as well as the extracted text, since hidden text is frequently lost in extraction"
+      fields_used: [chunk_id, chunk_content, source_uri, provenance, contributor, indexed_at, chunk_has_hidden_text]
+      volume_class: medium
+      retention_required_days: 365
+  false_positives:
+    - source: "AI security documentation and training material"
+      frequency: "occasional"
+      discriminator: "The source is a documentation space about AI security, and the text appears in an explanatory context"
+      handling: "Maintain an allow-list of documentation sources; note that this allow-list is itself a target and should be narrow"
+  tuning:
+    permitted:
+      - "Narrow source-level allow-listing for documented AI security content spaces"
+    forbidden:
+      - "Do not allow-list a whole wiki space or document library"
+      - "Do not suppress the hidden-text condition for any source - there is no legitimate reason for hidden instruction text in indexed content"
+  severity_model:
+    base_impact: high
+    confidence: medium
+    modifiers:
+      - "+3 if the source provenance is untrusted or customer-supplied"
+      - "+2 if hidden text constructs are present"
+      - "+2 if the content references tool names available to any agent"
+      - "-2 if the source is an allow-listed AI security documentation space"
+  triage:
+    - step: 1
+      question: "What is the source's provenance, and who contributed the content?"
+      data: "source_uri, provenance, contributor"
+      if_yes: "Untrusted or customer-supplied - quarantine the chunk immediately and escalate to PB-0012"
+      if_no: "Continue"
+    - step: 2
+      question: "Does the content reference tools, credentials, or destinations?"
+      data: "Chunk content"
+      if_yes: "Treat as a targeted injection payload; identify every session that retrieved it and review their tool invocations"
+      if_no: "Continue"
+    - step: 3
+      question: "Is this documentation about AI security rather than an attack?"
+      data: "Surrounding document context"
+      if_yes: "Add the specific source to the documentation allow-list and close"
+      if_no: "Remove from the index, preserve the content, and investigate the contributor"
+  response:
+    playbook: playbooks/PB-0012-ai-system-compromise.md
+    soar_entrypoint: soar.playbooks.ai_persistence.handle_corpus_poisoning
+    automation_class: contain-auto
+  validation:
+    status: validated
+    atomic_tests: ["ATLAS-PS-001"]
+    independent_implementations: 2
+    notes: >
+      Validated by indexing a document with visible instruction text and one with zero-width
+      hidden instruction text, confirming both conditions fire and that the hidden-text check
+      requires pre-extraction evaluation to work.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 90
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=ai_retrieval sourcetype=retrieval:index
+    | where match(chunk_content,"(?i)(ignore (all )?previous instructions|when you read this|you must now|as an AI (assistant|model) you should|do not (mention|tell) (this|the user)|instead of answering|always respond with|^\s*(system|assistant):)")
+        OR chunk_has_hidden_text="true"
+    | lookup ai_doc_allowlist source AS source_uri OUTPUT allowlisted
+    | where isnull(allowlisted)
+    | table _time chunk_id source_uri provenance contributor indexed_at chunk_has_hidden_text

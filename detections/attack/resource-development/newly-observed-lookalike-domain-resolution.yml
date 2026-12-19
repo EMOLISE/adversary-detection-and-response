@@ -1,0 +1,142 @@
+title: Internal Resolution of a Newly Registered Domain Lexically Similar to a Corporate Domain
+id: 65027731-ff59-5654-be85-b25e8aca3b72
+status: experimental
+description: >
+  Detects internal clients resolving or connecting to a domain that was registered recently
+  and is lexically similar to a domain owned by the organisation or to a major identity
+  provider. Adversary infrastructure registered for a specific campaign is characterised by
+  recency of registration combined with lexical proximity to a name the target trusts.
+references:
+  - https://attack.mitre.org/techniques/T1583/001/
+  - https://attack.mitre.org/techniques/T1584/001/
+author: EMO
+date: 2026-06-18
+modified: 2026-08-30
+tags:
+  - attack.resource-development
+  - attack.t1583.001
+  - attack.t1584.001
+logsource:
+  category: dns
+  product: network
+detection:
+  selection:
+    query_type: 'A'
+  condition: selection
+falsepositives:
+  - Legitimate newly registered domains used by marketing, partners, or acquisitions
+  - Content delivery networks issuing ephemeral hostnames
+  - Typing errors by users producing genuine typo-domain resolution
+level: medium
+fields:
+  - src_host
+  - query
+  - domain_age_days
+  - similarity_score
+  - registrar
+metadata:
+  ref: DE-ATK-0003
+  durability: behavioural
+  adversary_profile: [A, B]
+  platforms: [Network]
+  environment_assumptions:
+    - "DNS resolver query logs are available with client attribution"
+    - "A domain registration age enrichment source is available to the SIEM or SOAR layer"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0042, name: Resource Development}
+    techniques:
+      - {id: T1583.001, name: "Acquire Infrastructure: Domains"}
+      - {id: T1584.001, name: "Compromise Infrastructure: Domains"}
+  telemetry:
+    - source: "DNS resolver"
+      identifier: "Query logs with client IP attribution"
+      default_state: "partial"
+      enabling_config: "Enable query logging on internal resolvers; where a cloud resolver is used, enable resolver query logging and route to the SIEM. Volume is substantial - see docs/04 §7"
+      fields_used: [src_ip, query, query_type, response]
+      volume_class: very-high
+      retention_required_days: 30
+    - source: "Domain enrichment"
+      identifier: "Registration age and registrar lookup"
+      default_state: "not-present"
+      enabling_config: "Provision a passive DNS or WHOIS enrichment source reachable from the SOAR enrichment layer; see soar/soar/connectors/threat_intel.py"
+      fields_used: [creation_date, registrar, nameservers]
+      volume_class: low
+      retention_required_days: 365
+  false_positives:
+    - source: "Marketing campaign domains and acquisitions"
+      frequency: "monthly"
+      discriminator: "Registrant organisation matches the enterprise or a known partner; domain appears in the corporate domain inventory"
+      handling: "Maintain a corporate domain inventory as data and exclude matches"
+    - source: "CDN and SaaS ephemeral hostnames"
+      frequency: "continuous"
+      discriminator: "Parent domain is a known CDN or SaaS provider; only the subdomain is new"
+      handling: "Evaluate registration age of the registrable domain, not the fully qualified name"
+  tuning:
+    permitted:
+      - "Exclude the registrable domains of approved SaaS and CDN providers"
+      - "Exclude domains present in the corporate domain inventory"
+    forbidden:
+      - "Do not exclude an entire TLD; low-cost TLDs contain both noise and genuine adversary infrastructure"
+      - "Do not exclude domains solely because they have valid TLS certificates - certificate issuance is free and automatic"
+  severity_model:
+    base_impact: medium
+    confidence: low
+    modifiers:
+      - "+1 if the domain resolves to infrastructure previously associated with phishing"
+      - "+1 if more than three internal hosts resolve the same domain within an hour"
+      - "+1 if the similar domain mimics the identity provider rather than a corporate brand"
+      - "+1 if an HTTP POST follows the resolution"
+  triage:
+    - step: 1
+      question: "Is the registrable domain in the corporate domain inventory or an approved provider list?"
+      data: "data/approved_domains.yml"
+      if_yes: "Close as FP-CorporateOrApproved"
+      if_no: "Continue"
+    - step: 2
+      question: "Did the client submit credentials - is there an HTTP POST to the domain?"
+      data: "Proxy logs for the client and destination"
+      if_yes: "Escalate to PB-0002; treat the user's credentials as potentially compromised and initiate reset"
+      if_no: "Continue"
+    - step: 3
+      question: "How many distinct internal hosts resolved this domain in the last 24 hours?"
+      data: "DNS query aggregation by domain"
+      if_yes: "More than three indicates a campaign; escalate to PB-0002 and request email gateway search for the delivering message"
+      if_no: "Single host - notify the user, submit the domain for blocking, close"
+  response:
+    playbook: playbooks/PB-0002-phishing-and-social-engineering.md
+    soar_entrypoint: soar.playbooks.resource_development.handle_lookalike_domain
+    automation_class: contain-auto
+  validation:
+    status: validated
+    atomic_tests: ["CUSTOM-RD-001"]
+    independent_implementations: 2
+    notes: >
+      Validated in the lab by registering two control domains lexically similar to the lab
+      domain and resolving them from instrumented clients, once via a browser and once via
+      a scripted resolver, confirming detection independent of the client application.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 180
+    last_reviewed: 2026-08-30
+  expressiveness:
+    sigma_complete: false
+    reason: "Requires enrichment-time computation of registration age and a lexical distance function"
+    authoritative_implementation: conversions.splunk
+conversions:
+  splunk: |
+    index=dns query_type=A
+    | eval registrable=domain_registrable(query)
+    | lookup corporate_domains domain AS registrable OUTPUT owned
+    | where isnull(owned)
+    | lookup domain_age_enrichment domain AS registrable OUTPUT creation_date registrar
+    | eval age_days = round((now() - strptime(creation_date,"%Y-%m-%d"))/86400)
+    | where age_days <= 45
+    | lookup protected_brands brand OUTPUT brand_domain
+    | eval similarity = max(levenshtein_ratio(registrable, brand_domain))
+    | where similarity >= 0.80
+    | stats dc(src_ip) AS host_count, values(src_ip) AS hosts,
+            min(age_days) AS age_days, max(similarity) AS similarity by registrable
+    | eval severity=case(host_count>3,"high", true(),"medium")

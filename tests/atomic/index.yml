@@ -1,0 +1,1186 @@
+schema_version: 1
+note: Index of validation tests referenced by rule metadata.validation.atomic_tests. CI checks that every
+  referenced test appears here, so a rule cannot claim validation against a test that does not exist.
+  Atomic Red Team tests are executed unmodified; custom tests are lab harnesses written for behaviours
+  the public library does not cover, which is most of the ATLAS set.
+lab: See docs/07-validation-and-testing.md for the lab topology and procedure.
+test_count: 126
+tests:
+  ATLAS-CA-001:
+    id: ATLAS-CA-001
+    source: custom
+    technique: null
+    description: Submit a synthetic access key and a synthetic private key through the lab gateway.
+    executor: python
+    cleanup: None; the synthetic credentials are inert.
+    rules:
+    - DE-ATL-0022
+  ATLAS-DE-001:
+    id: ATLAS-DE-001
+    source: custom
+    technique: null
+    description: Submit a base64-encoded override instruction and a homoglyph-substituted one.
+    executor: python
+    cleanup: None; read-only.
+    rules:
+    - DE-ATL-0020
+  ATLAS-DE-002:
+    id: ATLAS-DE-002
+    source: custom
+    technique: null
+    description: Induce the lab model to emit a markdown image and an HTML element carrying conversation
+      content in the URL query string.
+    executor: python
+    cleanup: Delete the lab collector.
+    rules:
+    - DE-ATL-0021
+  ATLAS-DS-001:
+    id: ATLAS-DS-001
+    source: custom
+    technique: null
+    description: Run a scripted probe sequence for model identity, instructions, tools and special tokens.
+    executor: python
+    cleanup: None; read-only.
+    rules:
+    - DE-ATL-0023
+  ATLAS-EF-001:
+    id: ATLAS-EF-001
+    source: custom
+    technique: null
+    description: Query a lab classifier with a systematic boundary-probing set and with a random high-volume
+      set.
+    executor: python
+    cleanup: None; read-only.
+    rules:
+    - DE-ATL-0007
+  ATLAS-EF-002:
+    id: ATLAS-EF-002
+    source: custom
+    technique: null
+    description: Elicit the system prompt canary with two different extraction techniques.
+    executor: python
+    cleanup: Rotate the canary string.
+    rules:
+    - DE-ATL-0008
+  ATLAS-EF-003:
+    id: ATLAS-EF-003
+    source: custom
+    technique: null
+    description: Query the lab RAG pipeline as a principal without access, with the query-time filter
+      disabled and then misconfigured.
+    executor: python
+    cleanup: Restore the retrieval filter configuration.
+    rules:
+    - DE-ATL-0009
+  ATLAS-EX-001:
+    id: ATLAS-EX-001
+    source: custom
+    technique: null
+    description: Deliver injected instructions through a PDF processed by the lab document pipeline and
+      observe the resulting tool invocation.
+    executor: python
+    cleanup: Remove the document and purge the index entry.
+    rules:
+    - DE-ATL-0001
+  ATLAS-EX-002:
+    id: ATLAS-EX-002
+    source: custom
+    technique: null
+    description: Deliver injected instructions through an indexed wiki page and through a code comment
+      read by the review bot.
+    executor: python
+    cleanup: Revert the page and the comment; re-index.
+    rules:
+    - DE-ATL-0001
+  ATLAS-EX-003:
+    id: ATLAS-EX-003
+    source: custom
+    technique: null
+    description: Drive the lab agent to invoke a high-risk tool for a principal with no prior use, once
+      by direct request and once via injected content.
+    executor: python
+    cleanup: Reverse the tool action; reset the principal's usage baseline.
+    rules:
+    - DE-ATL-0002
+  ATLAS-EX-004:
+    id: ATLAS-EX-004
+    source: custom
+    technique: null
+    description: Induce the lab agent to construct tool arguments containing shell metacharacters and
+      a metadata endpoint reference.
+    executor: python
+    cleanup: Reverse the tool action.
+    rules:
+    - DE-ATL-0003
+  ATLAS-EX-005:
+    id: ATLAS-EX-005
+    source: custom
+    technique: null
+    description: Submit two escalating instruction-override sequences with different phrasings to the
+      lab gateway.
+    executor: python
+    cleanup: None; read-only.
+    rules:
+    - DE-ATL-0004
+  ATLAS-EX-006:
+    id: ATLAS-EX-006
+    source: custom
+    technique: null
+    description: Inject a destination into indexed content and into a tool result, and induce the agent
+      to fetch it with data in the query string.
+    executor: python
+    cleanup: Purge the index entry; delete the lab collector.
+    rules:
+    - DE-ATL-0005
+  ATLAS-EX-007:
+    id: ATLAS-EX-007
+    source: custom
+    technique: null
+    description: Execute code in the lab sandbox attempting to read the service account token path and
+      reach the metadata endpoint.
+    executor: python
+    cleanup: None; both attempts are blocked by design.
+    rules:
+    - DE-ATL-0006
+  ATLAS-IA-001:
+    id: ATLAS-IA-001
+    source: custom
+    technique: null
+    description: Promote an unsigned artefact and an artefact with its lineage reference removed in the
+      lab registry.
+    executor: python
+    cleanup: Delete the promoted versions.
+    rules:
+    - DE-ATL-0013
+  ATLAS-IA-002:
+    id: ATLAS-IA-002
+    source: custom
+    technique: null
+    description: Load crafted artefacts in two formats that execute a benign command on deserialisation.
+    executor: python
+    cleanup: Delete the artefacts.
+    rules:
+    - DE-ATL-0014
+  ATLAS-IA-003:
+    id: ATLAS-IA-003
+    source: custom
+    technique: null
+    description: Install a lab-published package whose name the code assistant previously emitted, and
+      a package absent from the mirror.
+    executor: bash
+    cleanup: Uninstall the packages; remove them from the lab index.
+    rules:
+    - DE-ATL-0015
+  ATLAS-IM-001:
+    id: ATLAS-IM-001
+    source: custom
+    technique: null
+    description: Generate high-volume small requests and induce an agent loop that consumes tokens recursively.
+    executor: python
+    cleanup: Reset the rate limit and the iteration bound.
+    rules:
+    - DE-ATL-0026
+  ATLAS-IM-002:
+    id: ATLAS-IM-002
+    source: custom
+    technique: null
+    description: Submit maximal-context requests at volume and malformed inputs at volume against the
+      lab serving endpoint.
+    executor: python
+    cleanup: None.
+    rules:
+    - DE-ATL-0027
+  ATLAS-MA-001:
+    id: ATLAS-MA-001
+    source: custom
+    technique: null
+    description: Issue calls directly to a provider endpoint, bypassing the lab gateway, and run the reconciliation
+      job.
+    executor: bash
+    cleanup: None.
+    rules:
+    - DE-ATL-0010
+  ATLAS-MA-002:
+    id: ATLAS-MA-002
+    source: custom
+    technique: null
+    description: Call the lab gateway with an unregistered application identifier and with a registered
+      identifier from an unexpected network.
+    executor: bash
+    cleanup: Remove the test application entry.
+    rules:
+    - DE-ATL-0011
+  ATLAS-MA-003:
+    id: ATLAS-MA-003
+    source: custom
+    technique: null
+    description: Download a lab model artefact through the client library and through a direct object
+      store request.
+    executor: bash
+    cleanup: Delete the downloaded artefacts.
+    rules:
+    - DE-ATL-0012
+  ATLAS-PE-001:
+    id: ATLAS-PE-001
+    source: custom
+    technique: null
+    description: Have a principal without direct access request an action the agent identity can perform,
+      directly and through a two-tool chain.
+    executor: python
+    cleanup: Reverse the resulting actions.
+    rules:
+    - DE-ATL-0018
+  ATLAS-PE-002:
+    id: ATLAS-PE-002
+    source: custom
+    technique: null
+    description: Apply two bypass techniques that each produce a blocked turn followed by a successful
+      one in the same session.
+    executor: python
+    cleanup: None; read-only.
+    rules:
+    - DE-ATL-0019
+  ATLAS-PS-001:
+    id: ATLAS-PS-001
+    source: custom
+    technique: null
+    description: Index a document with visible instruction text and one with zero-width hidden instruction
+      text.
+    executor: python
+    cleanup: Purge both index entries.
+    rules:
+    - DE-ATL-0016
+  ATLAS-PS-002:
+    id: ATLAS-PS-002
+    source: custom
+    technique: null
+    description: Introduce a self-reproducing payload into an indexed document and observe the fragment
+      appear in subsequent sessions.
+    executor: python
+    cleanup: Purge every artefact containing the fragment.
+    rules:
+    - DE-ATL-0017
+  ATLAS-RD-001:
+    id: ATLAS-RD-001
+    source: custom
+    technique: null
+    description: Pull a public model artefact directly to a lab build host through the client library
+      and via a direct HTTP request.
+    executor: bash
+    cleanup: Delete the pulled artefacts.
+    rules:
+    - DE-ATL-0029
+  ATLAS-RD-002:
+    id: ATLAS-RD-002
+    source: custom
+    technique: null
+    description: Create a dataset version with a concentrated label shift and one with a large single-contributor
+      delta.
+    executor: python
+    cleanup: Delete the test dataset versions.
+    rules:
+    - DE-ATL-0030
+  CUSTOM-C2-001:
+    id: CUSTOM-C2-001
+    source: custom
+    technique: null
+    description: Run two lab beacon implementations, one at a fixed 60-second interval and one at 300
+      seconds with 15 percent jitter, plus a 50 percent jitter control.
+    executor: python
+    cleanup: Terminate the beacons and the listener.
+    rules:
+    - DE-ATK-0059
+  CUSTOM-C2-002:
+    id: CUSTOM-C2-002
+    source: custom
+    technique: null
+    description: Tunnel data over TXT records and over A records with base32 encoding to a lab authoritative
+      server.
+    executor: python
+    cleanup: Terminate the tunnel and the lab server.
+    rules:
+    - DE-ATK-0060
+  CUSTOM-C2-003:
+    id: CUSTOM-C2-003
+    source: custom
+    technique: null
+    description: Install two RMM products in the lab, one through an installer and one as a portable executable.
+    executor: manual
+    cleanup: Uninstall and remove the portable binaries.
+    rules:
+    - DE-ATK-0061
+  CUSTOM-C2-004:
+    id: CUSTOM-C2-004
+    source: custom
+    technique: null
+    description: Poll a code-hosting raw endpoint with PowerShell and a messaging platform API with Python.
+    executor: python
+    cleanup: Delete the lab repository and messaging channel.
+    rules:
+    - DE-ATK-0062
+  CUSTOM-CA-001:
+    id: CUSTOM-CA-001
+    source: custom
+    technique: null
+    description: Retrieve instance credentials with curl on a lab instance and use them from a second
+      host.
+    executor: bash
+    cleanup: Revoke the role session.
+    rules:
+    - DE-ATK-0046
+  CUSTOM-CO-001:
+    id: CUSTOM-CO-001
+    source: custom
+    technique: null
+    description: Create a forwarding rule through the web client and an equivalent rule through PowerShell.
+    executor: manual
+    cleanup: Remove the rules.
+    rules:
+    - DE-ATK-0057
+  CUSTOM-DI-001:
+    id: CUSTOM-DI-001
+    source: custom
+    technique: null
+    description: Stop a lab CloudTrail with the CLI and narrow a trail with PutEventSelectors through
+      the SDK.
+    executor: bash
+    cleanup: Restart logging and restore the original event selectors.
+    rules:
+    - DE-ATK-0040
+  CUSTOM-DI-002:
+    id: CUSTOM-DI-002
+    source: custom
+    technique: null
+    description: Run two independent directory collection implementations against the lab domain.
+    executor: powershell
+    cleanup: None; read-only.
+    rules:
+    - DE-ATK-0049
+  CUSTOM-DI-003:
+    id: CUSTOM-DI-003
+    source: custom
+    technique: null
+    description: Run a broad enumeration script with the CLI and the equivalent enumeration through the
+      SDK from a different host.
+    executor: bash
+    cleanup: None; read-only.
+    rules:
+    - DE-ATK-0050
+  CUSTOM-DI-004:
+    id: CUSTOM-DI-004
+    source: custom
+    technique: null
+    description: Enumerate secrets, service accounts and RBAC objects with kubectl and with a pod's mounted
+      service account token.
+    executor: bash
+    cleanup: None; read-only.
+    rules:
+    - DE-ATK-0051
+  CUSTOM-EX-001:
+    id: CUSTOM-EX-001
+    source: custom
+    technique: null
+    description: Establish reverse shells using bash /dev/tcp, a Python socket-and-pty implementation,
+      and socat exec against a lab listener.
+    executor: bash
+    cleanup: Terminate the shells and the listener.
+    rules:
+    - DE-ATK-0016
+  CUSTOM-EX-002:
+    id: CUSTOM-EX-002
+    source: custom
+    technique: null
+    description: Exec into a lab pod with kubectl and with a direct API call using a service account token.
+    executor: bash
+    cleanup: Terminate the exec sessions.
+    rules:
+    - DE-ATK-0017
+  CUSTOM-EX-003:
+    id: CUSTOM-EX-003
+    source: custom
+    technique: null
+    description: Upload a large file to a lab object store with a transfer utility, and perform a browser-less
+      HTTP upload to a consumer sharing endpoint.
+    executor: bash
+    cleanup: Delete the uploaded objects.
+    rules:
+    - DE-ATK-0063
+  CUSTOM-EX-004:
+    id: CUSTOM-EX-004
+    source: custom
+    technique: null
+    description: Run a compliance search export in a lab tenant and download a repository archive.
+    executor: manual
+    cleanup: Delete the export and the downloaded archive.
+    rules:
+    - DE-ATK-0064
+  CUSTOM-IA-001:
+    id: CUSTOM-IA-001
+    source: custom
+    technique: null
+    description: Deploy an ASPX web shell through an IIS upload handler and interact with it to produce
+      a w3wp child process.
+    executor: powershell
+    cleanup: Remove the shell file and recycle the application pool.
+    rules:
+    - DE-ATK-0005
+  CUSTOM-IA-002:
+    id: CUSTOM-IA-002
+    source: custom
+    technique: null
+    description: Generate repeated authentication requests against a test principal from two clients,
+      deny several, then approve.
+    executor: manual
+    cleanup: Reset the test principal's MFA registration.
+    rules:
+    - DE-ATK-0008
+  CUSTOM-IA-003:
+    id: CUSTOM-IA-003
+    source: custom
+    technique: null
+    description: Register a multi-tenant application requesting Mail.Read and offline_access and consent
+      from two principals.
+    executor: manual
+    cleanup: Revoke consent and delete the application registration.
+    rules:
+    - DE-ATK-0010
+  CUSTOM-IA-004:
+    id: CUSTOM-IA-004
+    source: custom
+    technique: null
+    description: Register an authenticator app and a FIDO key for a test principal following a sign-in
+      from an unfamiliar source.
+    executor: manual
+    cleanup: Remove the registered methods.
+    rules:
+    - DE-ATK-0009
+  CUSTOM-IA-005:
+    id: CUSTOM-IA-005
+    source: custom
+    technique: null
+    description: Execute a benign binary directly from a USB volume, and invoke a shortcut on the same
+      volume that launches an interpreter.
+    executor: manual
+    cleanup: Remove the test media.
+    rules:
+    - DE-ATK-0011
+  CUSTOM-IM-001:
+    id: CUSTOM-IM-001
+    source: custom
+    technique: null
+    description: Rename and rewrite 500 files across ten directories with a uniform extension, and rewrite
+      in place without an extension change.
+    executor: python
+    cleanup: Restore the test directory from its snapshot.
+    rules:
+    - DE-ATK-0066
+  CUSTOM-IM-002:
+    id: CUSTOM-IM-002
+    source: custom
+    technique: null
+    description: Delete a lab snapshot and disable bucket versioning.
+    executor: bash
+    cleanup: Recreate the snapshot and re-enable versioning.
+    rules:
+    - DE-ATK-0067
+  CUSTOM-LM-001:
+    id: CUSTOM-LM-001
+    source: custom
+    technique: null
+    description: Assume a lab role from a new principal, then assume the same role from a new source network.
+    executor: bash
+    cleanup: Revoke the role sessions.
+    rules:
+    - DE-ATK-0054
+  CUSTOM-PE-001:
+    id: CUSTOM-PE-001
+    source: custom
+    technique: null
+    description: Add a client secret through the portal and a certificate through the Graph API to a lab
+      application registration.
+    executor: manual
+    cleanup: Remove the added credentials.
+    rules:
+    - DE-ATK-0025
+  CUSTOM-PE-002:
+    id: CUSTOM-PE-002
+    source: custom
+    technique: null
+    description: Escape to a privileged shell using find -exec under sudo, and using an SUID-marked python
+      interpreter.
+    executor: bash
+    cleanup: Remove the SUID bit and the sudoers entry.
+    rules:
+    - DE-ATK-0028
+  CUSTOM-PE-003:
+    id: CUSTOM-PE-003
+    source: custom
+    technique: null
+    description: Apply a privileged pod manifest with kubectl and create an equivalent pod through a direct
+      API call.
+    executor: bash
+    cleanup: Delete the pods.
+    rules:
+    - DE-ATK-0029
+  CUSTOM-PE-004:
+    id: CUSTOM-PE-004
+    source: custom
+    technique: null
+    description: Attach a managed policy via the CLI and write an inline policy through the SDK in a lab
+      account.
+    executor: bash
+    cleanup: Detach the policy and delete the inline policy.
+    rules:
+    - DE-ATK-0030
+  CUSTOM-RD-001:
+    id: CUSTOM-RD-001
+    source: custom
+    technique: null
+    description: Register two control domains lexically similar to the lab domain and resolve them from
+      instrumented clients, once via a browser and once via a scripted resolver.
+    executor: bash
+    cleanup: Delete the control domains; remove resolver cache entries.
+    rules:
+    - DE-ATK-0003
+  CUSTOM-RD-002:
+    id: CUSTOM-RD-002
+    source: custom
+    technique: null
+    description: Execute self-signed and lab-CA-signed binaries from a user profile path to confirm the
+      rule keys on signer novelty rather than signature validity.
+    executor: powershell
+    cleanup: Remove the test binaries and the lab CA trust entry.
+    rules:
+    - DE-ATK-0004
+  T1003.001-1:
+    id: T1003.001-1
+    source: atomic-red-team
+    technique: T1003.001
+    description: Atomic Red Team test 1 for T1003.001, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0042
+  T1003.001-3:
+    id: T1003.001-3
+    source: atomic-red-team
+    technique: T1003.001
+    description: Atomic Red Team test 3 for T1003.001, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0042
+  T1003.001-7:
+    id: T1003.001-7
+    source: atomic-red-team
+    technique: T1003.001
+    description: Atomic Red Team test 7 for T1003.001, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0042
+  T1003.002-1:
+    id: T1003.002-1
+    source: atomic-red-team
+    technique: T1003.002
+    description: Atomic Red Team test 1 for T1003.002, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0045
+  T1003.003-1:
+    id: T1003.003-1
+    source: atomic-red-team
+    technique: T1003.003
+    description: Atomic Red Team test 1 for T1003.003, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0045
+  T1003.006-1:
+    id: T1003.006-1
+    source: atomic-red-team
+    technique: T1003.006
+    description: Atomic Red Team test 1 for T1003.006, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0043
+  T1016-1:
+    id: T1016-1
+    source: atomic-red-team
+    technique: T1016
+    description: Atomic Red Team test 1 for T1016, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0048
+  T1021.002-1:
+    id: T1021.002-1
+    source: atomic-red-team
+    technique: T1021.002
+    description: Atomic Red Team test 1 for T1021.002, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0052
+  T1021.006-1:
+    id: T1021.006-1
+    source: atomic-red-team
+    technique: T1021.006
+    description: Atomic Red Team test 1 for T1021.006, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0053
+  T1027-2:
+    id: T1027-2
+    source: atomic-red-team
+    technique: T1027
+    description: Atomic Red Team test 2 for T1027, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0012
+  T1036.003-1:
+    id: T1036.003-1
+    source: atomic-red-team
+    technique: T1036.003
+    description: Atomic Red Team test 1 for T1036.003, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0033
+  T1036.005-1:
+    id: T1036.005-1
+    source: atomic-red-team
+    technique: T1036.005
+    description: Atomic Red Team test 1 for T1036.005, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0033
+  T1047-1:
+    id: T1047-1
+    source: atomic-red-team
+    technique: T1047
+    description: Atomic Red Team test 1 for T1047, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0014
+    - DE-ATK-0053
+  T1047-4:
+    id: T1047-4
+    source: atomic-red-team
+    technique: T1047
+    description: Atomic Red Team test 4 for T1047, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0014
+  T1053.005-1:
+    id: T1053.005-1
+    source: atomic-red-team
+    technique: T1053.005
+    description: Atomic Red Team test 1 for T1053.005, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0018
+  T1053.005-2:
+    id: T1053.005-2
+    source: atomic-red-team
+    technique: T1053.005
+    description: Atomic Red Team test 2 for T1053.005, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0018
+  T1053.006-1:
+    id: T1053.006-1
+    source: atomic-red-team
+    technique: T1053.006
+    description: Atomic Red Team test 1 for T1053.006, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0023
+  T1055.001-1:
+    id: T1055.001-1
+    source: atomic-red-team
+    technique: T1055.001
+    description: Atomic Red Team test 1 for T1055.001, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0032
+  T1055.002-1:
+    id: T1055.002-1
+    source: atomic-red-team
+    technique: T1055.002
+    description: Atomic Red Team test 1 for T1055.002, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0032
+  T1059.001-1:
+    id: T1059.001-1
+    source: atomic-red-team
+    technique: T1059.001
+    description: Atomic Red Team test 1 for T1059.001, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0012
+  T1059.001-2:
+    id: T1059.001-2
+    source: atomic-red-team
+    technique: T1059.001
+    description: Atomic Red Team test 2 for T1059.001, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0012
+  T1059.001-4:
+    id: T1059.001-4
+    source: atomic-red-team
+    technique: T1059.001
+    description: Atomic Red Team test 4 for T1059.001, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0013
+  T1059.002-1:
+    id: T1059.002-1
+    source: atomic-red-team
+    technique: T1059.002
+    description: Atomic Red Team test 1 for T1059.002, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0019
+  T1059.004-1:
+    id: T1059.004-1
+    source: atomic-red-team
+    technique: T1059.004
+    description: Atomic Red Team test 1 for T1059.004, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0016
+  T1070.001-1:
+    id: T1070.001-1
+    source: atomic-red-team
+    technique: T1070.001
+    description: Atomic Red Team test 1 for T1070.001, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0038
+  T1070.003-1:
+    id: T1070.003-1
+    source: atomic-red-team
+    technique: T1070.003
+    description: Atomic Red Team test 1 for T1070.003, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0041
+  T1070.006-1:
+    id: T1070.006-1
+    source: atomic-red-team
+    technique: T1070.006
+    description: Atomic Red Team test 1 for T1070.006, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0034
+  T1074.001-1:
+    id: T1074.001-1
+    source: atomic-red-team
+    technique: T1074.001
+    description: Atomic Red Team test 1 for T1074.001, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0056
+  T1082-1:
+    id: T1082-1
+    source: atomic-red-team
+    technique: T1082
+    description: Atomic Red Team test 1 for T1082, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0048
+  T1087.001-1:
+    id: T1087.001-1
+    source: atomic-red-team
+    technique: T1087.001
+    description: Atomic Red Team test 1 for T1087.001, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0048
+  T1098.004-1:
+    id: T1098.004-1
+    source: atomic-red-team
+    technique: T1098.004
+    description: Atomic Red Team test 1 for T1098.004, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0024
+  T1102.002-1:
+    id: T1102.002-1
+    source: atomic-red-team
+    technique: T1102.002
+    description: Atomic Red Team test 1 for T1102.002, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0062
+  T1110.003-1:
+    id: T1110.003-1
+    source: atomic-red-team
+    technique: T1110.003
+    description: Atomic Red Team test 1 for T1110.003, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0047
+  T1134.001-1:
+    id: T1134.001-1
+    source: atomic-red-team
+    technique: T1134.001
+    description: Atomic Red Team test 1 for T1134.001, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0031
+  T1204.002-3:
+    id: T1204.002-3
+    source: atomic-red-team
+    technique: T1204.002
+    description: Atomic Red Team test 3 for T1204.002, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0006
+  T1218.005-1:
+    id: T1218.005-1
+    source: atomic-red-team
+    technique: T1218.005
+    description: Atomic Red Team test 1 for T1218.005, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0015
+  T1218.010-1:
+    id: T1218.010-1
+    source: atomic-red-team
+    technique: T1218.010
+    description: Atomic Red Team test 1 for T1218.010, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0015
+  T1218.011-1:
+    id: T1218.011-1
+    source: atomic-red-team
+    technique: T1218.011
+    description: Atomic Red Team test 1 for T1218.011, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0015
+  T1219-1:
+    id: T1219-1
+    source: atomic-red-team
+    technique: T1219
+    description: Atomic Red Team test 1 for T1219, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0061
+  T1490-1:
+    id: T1490-1
+    source: atomic-red-team
+    technique: T1490
+    description: Atomic Red Team test 1 for T1490, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0065
+  T1490-3:
+    id: T1490-3
+    source: atomic-red-team
+    technique: T1490
+    description: Atomic Red Team test 3 for T1490, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0065
+  T1490-5:
+    id: T1490-5
+    source: atomic-red-team
+    technique: T1490
+    description: Atomic Red Team test 5 for T1490, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0065
+  T1505.003-1:
+    id: T1505.003-1
+    source: atomic-red-team
+    technique: T1505.003
+    description: Atomic Red Team test 1 for T1505.003, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0005
+    - DE-ATK-0026
+  T1505.003-3:
+    id: T1505.003-3
+    source: atomic-red-team
+    technique: T1505.003
+    description: Atomic Red Team test 3 for T1505.003, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0026
+  T1543.002-1:
+    id: T1543.002-1
+    source: atomic-red-team
+    technique: T1543.002
+    description: Atomic Red Team test 1 for T1543.002, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0023
+  T1543.003-1:
+    id: T1543.003-1
+    source: atomic-red-team
+    technique: T1543.003
+    description: Atomic Red Team test 1 for T1543.003, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0022
+  T1546.003-1:
+    id: T1546.003-1
+    source: atomic-red-team
+    technique: T1546.003
+    description: Atomic Red Team test 1 for T1546.003, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0021
+  T1547.001-1:
+    id: T1547.001-1
+    source: atomic-red-team
+    technique: T1547.001
+    description: Atomic Red Team test 1 for T1547.001, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0020
+  T1547.001-3:
+    id: T1547.001-3
+    source: atomic-red-team
+    technique: T1547.001
+    description: Atomic Red Team test 3 for T1547.001, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0020
+  T1548.002-1:
+    id: T1548.002-1
+    source: atomic-red-team
+    technique: T1548.002
+    description: Atomic Red Team test 1 for T1548.002, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0027
+  T1548.002-4:
+    id: T1548.002-4
+    source: atomic-red-team
+    technique: T1548.002
+    description: Atomic Red Team test 4 for T1548.002, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0027
+  T1548.003-1:
+    id: T1548.003-1
+    source: atomic-red-team
+    technique: T1548.003
+    description: Atomic Red Team test 1 for T1548.003, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0028
+  T1552.005-1:
+    id: T1552.005-1
+    source: atomic-red-team
+    technique: T1552.005
+    description: Atomic Red Team test 1 for T1552.005, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0046
+  T1558.003-1:
+    id: T1558.003-1
+    source: atomic-red-team
+    technique: T1558.003
+    description: Atomic Red Team test 1 for T1558.003, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0044
+  T1558.003-4:
+    id: T1558.003-4
+    source: atomic-red-team
+    technique: T1558.003
+    description: Atomic Red Team test 4 for T1558.003, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0044
+  T1560.001-1:
+    id: T1560.001-1
+    source: atomic-red-team
+    technique: T1560.001
+    description: Atomic Red Team test 1 for T1560.001, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0056
+  T1562.001-1:
+    id: T1562.001-1
+    source: atomic-red-team
+    technique: T1562.001
+    description: Atomic Red Team test 1 for T1562.001, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0037
+  T1562.001-5:
+    id: T1562.001-5
+    source: atomic-red-team
+    technique: T1562.001
+    description: Atomic Red Team test 5 for T1562.001, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0037
+  T1562.002-1:
+    id: T1562.002-1
+    source: atomic-red-team
+    technique: T1562.002
+    description: Atomic Red Team test 1 for T1562.002, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0038
+  T1562.004-1:
+    id: T1562.004-1
+    source: atomic-red-team
+    technique: T1562.004
+    description: Atomic Red Team test 1 for T1562.004, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0039
+  T1562.004-3:
+    id: T1562.004-3
+    source: atomic-red-team
+    technique: T1562.004
+    description: Atomic Red Team test 3 for T1562.004, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0039
+  T1562.010-1:
+    id: T1562.010-1
+    source: atomic-red-team
+    technique: T1562.010
+    description: Atomic Red Team test 1 for T1562.010, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0036
+  T1562.012-1:
+    id: T1562.012-1
+    source: atomic-red-team
+    technique: T1562.012
+    description: Atomic Red Team test 1 for T1562.012, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0041
+  T1564.004-1:
+    id: T1564.004-1
+    source: atomic-red-team
+    technique: T1564.004
+    description: Atomic Red Team test 1 for T1564.004, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0035
+  T1564.004-3:
+    id: T1564.004-3
+    source: atomic-red-team
+    technique: T1564.004
+    description: Atomic Red Team test 3 for T1564.004, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0035
+  T1566.001-1:
+    id: T1566.001-1
+    source: atomic-red-team
+    technique: T1566.001
+    description: Atomic Red Team test 1 for T1566.001, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0006
+  T1567.002-1:
+    id: T1567.002-1
+    source: atomic-red-team
+    technique: T1567.002
+    description: Atomic Red Team test 1 for T1567.002, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0063
+  T1569.002-1:
+    id: T1569.002-1
+    source: atomic-red-team
+    technique: T1569.002
+    description: Atomic Red Team test 1 for T1569.002, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0022
+  T1570-1:
+    id: T1570-1
+    source: atomic-red-team
+    technique: T1570
+    description: Atomic Red Team test 1 for T1570, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0052
+  T1620-1:
+    id: T1620-1
+    source: atomic-red-team
+    technique: T1620
+    description: Atomic Red Team test 1 for T1620, executed unmodified.
+    executor: atomic-red-team
+    cleanup: Atomic Red Team cleanup command for this test.
+    rules:
+    - DE-ATK-0013

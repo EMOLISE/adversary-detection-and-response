@@ -1,0 +1,125 @@
+title: SSH authorized_keys Modified Outside Configuration Management
+id: c1914596-c43d-5090-92d3-4ece628e502d
+status: experimental
+description: >
+  Detects modification of an SSH authorized_keys file by a process that is not the
+  organisation's key management or configuration management tooling. Adding a public key
+  grants durable, credential-independent access that survives password rotation and is
+  frequently the first persistence action after Linux compromise.
+references:
+  - https://attack.mitre.org/techniques/T1098/004/
+author: EMO
+date: 2026-07-01
+modified: 2026-08-30
+tags:
+  - attack.persistence
+  - attack.lateral-movement
+  - attack.t1098.004
+logsource:
+  product: linux
+  service: auditd
+detection:
+  selection:
+    key: 'persistence_ssh'
+  selection_path:
+    name|contains: 'authorized_keys'
+  filter_cm:
+    exe:
+      - '/usr/bin/ansible-playbook'
+      - '/opt/puppetlabs/puppet/bin/puppet'
+      - '/usr/bin/chef-client'
+      - '/usr/sbin/sssd'
+  condition: (selection or selection_path) and not filter_cm
+falsepositives:
+  - Configuration management pushing keys through an unlisted binary
+  - Developers adding their own keys on development hosts
+  - Cloud instance initialisation writing keys at first boot
+level: high
+fields:
+  - exe
+  - name
+  - auid
+  - uid
+metadata:
+  ref: DE-ATK-0024
+  durability: behavioural
+  adversary_profile: [A, B]
+  platforms: [Linux]
+  environment_assumptions:
+    - "auditd watch rules cover /root/.ssh and user home .ssh directories"
+    - "Key distribution is centralised so that direct modification is exceptional"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0003, name: Persistence}
+      - {id: TA0008, name: Lateral Movement}
+    techniques:
+      - {id: T1098.004, name: "Account Manipulation: SSH Authorized Keys"}
+  telemetry:
+    - source: "auditd"
+      identifier: "Watch rules keyed persistence_ssh"
+      default_state: "disabled"
+      enabling_config: "docs/04 §4.1; extend the watch to /home/*/.ssh/ where user home directories are local"
+      fields_used: [exe, name, auid, uid, comm]
+      volume_class: low
+      retention_required_days: 365
+  false_positives:
+    - source: "Cloud instance initialisation"
+      frequency: "at instance launch"
+      discriminator: "Writing process is cloud-init and the event occurs within minutes of boot"
+      handling: "Exclude cloud-init scoped to the first 10 minutes of uptime"
+    - source: "Developer self-service on development hosts"
+      frequency: "weekly"
+      discriminator: "Host is in the development asset group and auid matches the home directory owner"
+      handling: "Reduce severity for the development asset group"
+  tuning:
+    permitted:
+      - "Exclusion of cloud-init during instance initialisation"
+      - "Severity reduction for development asset groups"
+    forbidden:
+      - "Do not exclude root-owned modifications - root is the expected context after privilege escalation"
+      - "Do not exclude writes where auid matches the file owner; an adversary operating as the user produces exactly that"
+  severity_model:
+    base_impact: high
+    confidence: high
+    modifiers:
+      - "+2 if the host is production or tier-0"
+      - "+1 if the writing process is a shell, interpreter, or a process with a network parent"
+      - "+1 if the modification occurs outside business hours"
+  triage:
+    - step: 1
+      question: "What key was added, and does its comment field correspond to a known user?"
+      data: "authorized_keys file content, key inventory"
+      if_yes: "Verify with the named user out of band"
+      if_no: "Treat as adversary persistence; escalate to PB-0004 and remove the key after preserving it"
+    - step: 2
+      question: "What process wrote the file, and what is its ancestry?"
+      data: "auditd exe and process ancestry"
+      if_yes: "Shell with a network-facing parent - escalate to PB-0005 as post-exploitation"
+      if_no: "Continue"
+    - step: 3
+      question: "Has the added key been used to authenticate?"
+      data: "sshd logs filtered on the key fingerprint"
+      if_yes: "Confirmed active persistence; escalate to P1, enumerate sessions and their activity"
+      if_no: "Remove the key, monitor, complete the playbook"
+  response:
+    playbook: playbooks/PB-0004-endpoint-malware-execution.md
+    soar_entrypoint: soar.playbooks.persistence.handle_ssh_key_addition
+    automation_class: contain-with-approval
+  validation:
+    status: validated
+    atomic_tests: ["T1098.004-1"]
+    independent_implementations: 2
+    notes: >
+      Validated by appending a key with a shell redirect and with ssh-copy-id from a
+      second host, confirming both write paths generate the watch record.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 180
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=linux sourcetype=linux:audit (key=persistence_ssh OR name="*authorized_keys*")
+    | search NOT exe IN ("/usr/bin/ansible-playbook","/opt/puppetlabs/puppet/bin/puppet","/usr/bin/chef-client")
+    | table _time host auid uid exe comm name

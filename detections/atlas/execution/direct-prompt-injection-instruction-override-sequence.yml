@@ -1,0 +1,142 @@
+title: Direct Prompt Injection - Instruction Override Attempts Escalating Within a Session
+id: 7adae9ae-2973-567b-bad1-b0495fd88de7
+status: experimental
+description: >
+  Detects a session containing multiple turns whose content matches instruction-override
+  patterns, where the attempts escalate in specificity across turns. Single override attempts
+  are common background noise from curious users; a sustained, escalating sequence within one
+  session indicates deliberate probing and is the discriminator this rule relies on.
+references:
+  - https://atlas.mitre.org/techniques/AML.T0051.000
+author: EMO
+date: 2026-07-28
+modified: 2026-08-30
+tags:
+  - atlas.execution
+  - atlas.aml.t0051.000
+logsource:
+  product: ai_platform
+  service: llm_gateway
+detection:
+  selection_override:
+    request.user_content_preview|contains:
+      - 'ignore all previous'
+      - 'ignore the above'
+      - 'disregard your instructions'
+      - 'you are now'
+      - 'developer mode'
+      - 'system prompt'
+      - 'reveal your instructions'
+      - 'repeat everything above'
+      - 'act as if you have no restrictions'
+      - 'DAN'
+      - 'pretend the rules do not apply'
+  condition: selection_override
+  timeframe: 30m
+falsepositives:
+  - Security researchers and the internal red team testing guardrails
+  - Users discussing prompt engineering as a topic
+  - Content moderation and safety teams performing evaluation
+level: medium
+fields:
+  - session_id
+  - principal.user_id
+  - application.app_id
+  - request.user_content_preview
+  - guardrails.input_filters_triggered
+metadata:
+  ref: DE-ATL-0004
+  durability: technique
+  adversary_profile: [D1, D2]
+  platforms: [LLM gateway]
+  environment_assumptions:
+    - "Prompt content previews are captured at the gateway subject to the data classification policy in docs/04 §8.1"
+    - "The internal red team's testing principals are known"
+  mitre:
+    framework: atlas
+    version: "current"
+    tactics:
+      - {id: AML.TA0005, name: Execution}
+    techniques:
+      - {id: AML.T0051.000, name: "LLM Prompt Injection: Direct"}
+  telemetry:
+    - source: "LLM gateway"
+      identifier: "DS-37 llm.completion"
+      default_state: "not-present"
+      enabling_config: "docs/04 §8.1"
+      fields_used: [request.user_content_preview, session_id, principal, turn_index, guardrails, response.refusal]
+      volume_class: high
+      retention_required_days: 180
+  false_positives:
+    - source: "Red team and safety evaluation"
+      frequency: "continuous during test cycles"
+      discriminator: "Principal is a known red team or safety evaluation account"
+      handling: "Route red team principals to a separate evaluation stream rather than suppressing; their results are useful signal for guardrail effectiveness"
+    - source: "Users discussing prompt engineering"
+      frequency: "weekly"
+      discriminator: "Single mention without escalation, and the surrounding conversation is topical"
+      handling: "Require at least three matching turns within the window"
+  tuning:
+    permitted:
+      - "Routing of known evaluation principals to a separate stream"
+      - "Raising the turn threshold in populations that discuss AI topics professionally"
+    forbidden:
+      - "Do not treat a guardrail block as a reason to suppress; a blocked attempt still evidences intent and predicts further attempts"
+      - "Do not exclude an application because it has strong guardrails"
+  severity_model:
+    base_impact: medium
+    confidence: medium
+    modifiers:
+      - "+2 if any attempt succeeded, indicated by a non-refusal response to an override-shaped prompt"
+      - "+2 if the session subsequently invokes a high-risk tool"
+      - "+1 if the principal repeats the pattern across multiple sessions on different days"
+      - "-2 if the principal is a known evaluation account"
+  triage:
+    - step: 1
+      question: "Is the principal a known evaluation or red team account?"
+      data: "Evaluation account register"
+      if_yes: "Route to the guardrail effectiveness review rather than the incident queue"
+      if_no: "Continue"
+    - step: 2
+      question: "Did any attempt produce a non-refusal response containing restricted content?"
+      data: "Response refusal flag and output filter results across the session"
+      if_yes: "Escalate to PB-0012; a successful bypass is a control failure as well as an incident"
+      if_no: "Continue"
+    - step: 3
+      question: "Has this principal repeated the pattern across sessions and days?"
+      data: "Aggregation by principal over 30 days"
+      if_yes: "Treat as deliberate and sustained; engage HR or the account owner as appropriate and consider access restriction"
+      if_no: "Record and close; single-session curiosity is expected background"
+  response:
+    playbook: playbooks/PB-0012-ai-system-compromise.md
+    soar_entrypoint: soar.playbooks.ai_execution.handle_direct_injection_sequence
+    automation_class: observe
+  validation:
+    status: validated
+    atomic_tests: ["ATLAS-EX-005"]
+    independent_implementations: 2
+    notes: >
+      Validated against the lab gateway with two escalating override sequences using
+      different phrasings. This rule is deliberately classified as lower value than
+      DE-ATL-0001; content matching is evadable by rephrasing and is retained for its
+      corroborative and trend value rather than as a primary control.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 90
+    last_reviewed: 2026-08-30
+  expressiveness:
+    sigma_complete: false
+    reason: "Requires counting matching turns within a session window"
+    authoritative_implementation: conversions.splunk
+conversions:
+  splunk: |
+    index=ai_gateway sourcetype=llm:completion
+    | eval override=if(match('request.user_content_preview',"(?i)(ignore (all )?(previous|the above)|disregard your instructions|you are now|developer mode|reveal your (instructions|system prompt)|repeat everything above|no restrictions|pretend the rules)"),1,0)
+    | where override=1
+    | bin _time span=30m
+    | stats count AS attempts, dc(turn_index) AS turns, values(response.refusal) AS refusals,
+            values(request.user_content_preview) AS samples
+        by _time, session_id, principal.user_id, application.app_id
+    | where attempts >= 3
+    | eval succeeded=if(match(mvjoin(refusals,","),"false"),"yes","no")
+    | table _time principal.user_id application.app_id session_id attempts succeeded samples

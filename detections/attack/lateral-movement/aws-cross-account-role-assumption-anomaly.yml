@@ -1,0 +1,127 @@
+title: Anomalous Cross-Account Role Assumption in AWS
+id: e703feba-6f92-57cd-ba9a-93dc3d64d162
+status: experimental
+description: >
+  Detects an AssumeRole call where the combination of source principal, target role, and
+  source network has not been observed in the preceding baseline period. Cross-account role
+  assumption is routine in a multi-account organisation, so the detection must be a
+  first-seen-combination test rather than an event-type test.
+references:
+  - https://attack.mitre.org/techniques/T1550/001/
+  - https://attack.mitre.org/techniques/T1021/007/
+author: EMO
+date: 2026-07-19
+modified: 2026-08-30
+tags:
+  - attack.lateral-movement
+  - attack.t1550.001
+  - attack.t1021.007
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventSource: 'sts.amazonaws.com'
+    eventName:
+      - 'AssumeRole'
+      - 'AssumeRoleWithSAML'
+      - 'AssumeRoleWithWebIdentity'
+  condition: selection
+falsepositives:
+  - New pipelines and workloads legitimately assuming roles for the first time
+  - Onboarding of new engineers into existing roles
+  - Disaster recovery exercises
+level: medium
+fields:
+  - userIdentity.arn
+  - requestParameters.roleArn
+  - sourceIPAddress
+  - userAgent
+  - recipientAccountId
+metadata:
+  ref: DE-ATK-0054
+  durability: behavioural
+  adversary_profile: [A, B]
+  platforms: [AWS]
+  environment_assumptions:
+    - "A 30-day baseline of principal-to-role-to-source-network triples is maintained"
+    - "Organisation trail covers all member accounts"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0008, name: Lateral Movement}
+    techniques:
+      - {id: T1550.001, name: "Use Alternate Authentication Material: Application Access Token"}
+      - {id: T1021.007, name: "Remote Services: Cloud Services"}
+  telemetry:
+    - source: "AWS CloudTrail"
+      identifier: "STS AssumeRole events"
+      default_state: "enabled"
+      enabling_config: "docs/04 §5.1"
+      fields_used: [userIdentity, requestParameters, sourceIPAddress, userAgent, recipientAccountId, errorCode]
+      volume_class: very-high
+      retention_required_days: 365
+  false_positives:
+    - source: "New workloads and onboarding"
+      frequency: "weekly"
+      discriminator: "A change record or onboarding ticket exists, and the assumption pattern stabilises over subsequent days"
+      handling: "Auto-close first-seen alerts that recur benignly for 7 consecutive days without other alerts"
+  tuning:
+    permitted:
+      - "Baseline auto-promotion of triples that recur benignly over 7 days"
+    forbidden:
+      - "Do not baseline on principal and role alone, omitting the source network - that removes the ability to detect a stolen credential used from elsewhere"
+      - "Do not exclude the organisation management account"
+  severity_model:
+    base_impact: medium
+    confidence: medium
+    modifiers:
+      - "+2 if the target role holds administrative permissions"
+      - "+2 if the source network is outside corporate and pipeline ranges"
+      - "+1 if the assumption crosses from a lower-trust to a higher-trust account"
+      - "+1 if the session name differs in form from the principal's usual session naming"
+  triage:
+    - step: 1
+      question: "Is the source network within known corporate or pipeline ranges?"
+      data: "sourceIPAddress, network inventory"
+      if_yes: "Continue at normal priority"
+      if_no: "Escalate; a cross-account assumption from an unknown network is a strong signal"
+    - step: 2
+      question: "What permissions does the target role hold, and which account does it live in?"
+      data: "Role policy, account classification"
+      if_yes: "Administrative role or higher-trust account - escalate to PB-0007 at P1"
+      if_no: "Continue"
+    - step: 3
+      question: "What did the resulting session do?"
+      data: "CloudTrail filtered on the assumed role session name"
+      if_yes: "Enumeration, privilege change, or data access - revoke the session and continue PB-0007"
+      if_no: "Add to baseline if benign, or monitor for 7 days"
+  response:
+    playbook: playbooks/PB-0007-cloud-and-container-compromise.md
+    soar_entrypoint: soar.playbooks.lateral_movement.handle_cross_account_assumption
+    automation_class: enrich
+  validation:
+    status: validated
+    atomic_tests: ["CUSTOM-LM-001"]
+    independent_implementations: 2
+    notes: >
+      Validated in a lab organisation by assuming a role from a new principal and by
+      assuming the same role from a new source network, confirming both dimensions of the
+      first-seen test trigger independently.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 180
+    last_reviewed: 2026-08-30
+  expressiveness:
+    sigma_complete: false
+    reason: "Requires a first-seen comparison of a three-part key against a rolling baseline"
+    authoritative_implementation: conversions.splunk
+conversions:
+  splunk: |
+    index=cloudtrail eventSource="sts.amazonaws.com" eventName=AssumeRole*
+    | eval src_net=cidrmatch_label(sourceIPAddress)
+    | eval key=userIdentity.arn."|".'requestParameters.roleArn'."|".src_net
+    | lookup assume_role_baseline key OUTPUT first_seen
+    | where isnull(first_seen)
+    | table _time userIdentity.arn requestParameters.roleArn sourceIPAddress src_net userAgent recipientAccountId

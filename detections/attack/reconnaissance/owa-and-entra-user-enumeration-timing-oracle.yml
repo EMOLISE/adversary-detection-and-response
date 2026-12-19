@@ -1,0 +1,153 @@
+title: Organizational Account Enumeration Against Authentication Endpoints
+id: 3e54da46-592c-5fe3-b4df-4983c045c856
+status: experimental
+description: >
+  Detects enumeration of valid account names against internet-facing authentication
+  endpoints. Enumeration is characterised by a high volume of authentication attempts from
+  a small number of sources against a large number of distinct principals, with an error
+  distribution dominated by "user not found" style results rather than "bad password".
+  The error-code distribution is the discriminator that separates enumeration from
+  password spraying.
+references:
+  - https://attack.mitre.org/techniques/T1589/002/
+  - https://attack.mitre.org/techniques/T1087/
+author: EMO
+date: 2026-06-14
+modified: 2026-08-30
+tags:
+  - attack.reconnaissance
+  - attack.t1589.002
+  - attack.t1087
+logsource:
+  product: azure
+  service: signinlogs
+detection:
+  selection:
+    ResultType:
+      - '50034'   # user not found in directory
+      - '50053'   # account locked
+      - '50126'   # invalid username or password
+  condition: selection
+  timeframe: 1h
+falsepositives:
+  - Misconfigured mail clients or service integrations retrying a stale principal
+  - Post-migration stale accounts referenced by a legacy application
+  - Internal security assessment tooling
+level: medium
+fields:
+  - IPAddress
+  - UserPrincipalName
+  - ResultType
+  - AppDisplayName
+  - UserAgent
+metadata:
+  ref: DE-ATK-0002
+  durability: behavioural
+  adversary_profile: [A, B]
+  platforms: [Entra ID, Exchange]
+  environment_assumptions:
+    - "Entra ID sign-in logs including non-interactive sign-ins are exported to the SIEM"
+    - "Legacy authentication endpoints are either disabled or logged equivalently"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0043, name: Reconnaissance}
+    techniques:
+      - {id: T1589.002, name: "Gather Victim Identity Information: Email Addresses"}
+      - {id: T1087, name: "Account Discovery"}
+  telemetry:
+    - source: "Entra ID"
+      identifier: "SigninLogs and AADNonInteractiveUserSignInLogs"
+      default_state: "partial"
+      enabling_config: "Diagnostic settings on the Entra tenant: enable SignInLogs, NonInteractiveUserSignInLogs and ServicePrincipalSignInLogs categories to the log destination"
+      fields_used: [IPAddress, UserPrincipalName, ResultType, AppDisplayName, UserAgent, ClientAppUsed]
+      volume_class: high
+      retention_required_days: 90
+  fallback_logsource:
+    description: "Where on-premises Exchange remains, IIS logs for /autodiscover, /owa and /mapi with HTTP 401 distributions provide a reduced-fidelity equivalent"
+    fidelity: reduced
+  false_positives:
+    - source: "Stale service integration retrying a decommissioned principal"
+      frequency: "continuous but low cardinality"
+      discriminator: "Small number of distinct principals repeated many times, rather than many distinct principals attempted once"
+      handling: "The distinct-principal threshold excludes this pattern by construction; do not lower it"
+    - source: "Internal red team assessment"
+      frequency: "occasional"
+      discriminator: "Source address in the authorised testing record"
+      handling: "Time-bounded suppression only"
+  tuning:
+    permitted:
+      - "Exclude authorised assessment source addresses for the engagement window"
+      - "Raise the distinct-principal threshold if the tenant has a large number of guest accounts generating churn"
+    forbidden:
+      - "Do not exclude by user agent; user agent is fully adversary-controlled"
+      - "Do not exclude ResultType 50034 from the aggregation - it is the primary enumeration signal"
+      - "Do not suppress by application; enumeration frequently targets less-monitored applications precisely because they are less monitored"
+  severity_model:
+    base_impact: medium
+    confidence: medium
+    modifiers:
+      - "+1 if any attempted principal subsequently authenticates successfully from the same source"
+      - "+1 if the attempted principals include privileged accounts"
+      - "+1 if the source ASN is an anonymising or hosting provider"
+      - "-1 if the source is an internal address in a known scanner range"
+  triage:
+    - step: 1
+      question: "How many distinct principals were attempted, and how many were repeated?"
+      data: "Sign-in log aggregation for the source over the window"
+      if_yes: "Many distinct, few repeated indicates enumeration - continue"
+      if_no: "Few distinct, many repeated indicates a stale integration - identify the application and close as FP-StaleIntegration"
+    - step: 2
+      question: "Did any of the enumerated principals authenticate successfully from this or a related source within 7 days?"
+      data: "Sign-in logs filtered on the enumerated principal set"
+      if_yes: "Escalate to PB-0003 immediately; enumeration has converted to access"
+      if_no: "Continue"
+    - step: 3
+      question: "Do the enumerated names follow the organisation's naming convention closely?"
+      data: "Directory naming convention, attempted principal list"
+      if_yes: "Indicates a curated target list, likely from OSINT or a prior breach corpus; notify threat intelligence and consider proactive password reset for matched principals"
+      if_no: "Likely dictionary-based; monitor and close"
+  response:
+    playbook: playbooks/PB-0001-external-access-attempt.md
+    soar_entrypoint: soar.playbooks.reconnaissance.handle_account_enumeration
+    automation_class: enrich
+  validation:
+    status: logic-reviewed
+    atomic_tests: []
+    independent_implementations: 0
+    notes: >
+      Logic validated against replayed sign-in log samples containing a synthetic
+      enumeration pattern. Enumeration was not executed against a live tenant.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 180
+    last_reviewed: 2026-08-30
+  expressiveness:
+    sigma_complete: false
+    reason: "Requires distinct-count aggregation and an error-code ratio comparison"
+    authoritative_implementation: conversions.sentinel_kql
+conversions:
+  sentinel_kql: |
+    SigninLogs
+    | union AADNonInteractiveUserSignInLogs
+    | where TimeGenerated > ago(1h)
+    | where ResultType in ("50034", "50053", "50126")
+    | summarize DistinctPrincipals = dcount(UserPrincipalName),
+                Attempts = count(),
+                NotFound = countif(ResultType == "50034"),
+                BadPassword = countif(ResultType == "50126"),
+                Principals = make_set(UserPrincipalName, 50),
+                Apps = make_set(AppDisplayName, 10)
+              by IPAddress, bin(TimeGenerated, 1h)
+    | where DistinctPrincipals >= 25
+    | extend NotFoundRatio = todouble(NotFound) / todouble(Attempts)
+    | where NotFoundRatio > 0.5
+    | extend Severity = iff(DistinctPrincipals > 200, "High", "Medium")
+  splunk: |
+    index=azure sourcetype="azure:aad:signin" resultType IN (50034,50053,50126)
+    | bin _time span=1h
+    | stats dc(userPrincipalName) AS distinct_principals, count AS attempts,
+            sum(eval(resultType=50034)) AS not_found,
+            values(userPrincipalName) AS principals by src_ip, _time
+    | where distinct_principals >= 25 AND (not_found/attempts) > 0.5

@@ -1,0 +1,133 @@
+title: macOS AppleScript or Curl-to-Shell Execution From a Non-Standard Parent
+id: 1c65bc3e-3be3-539a-94c5-d6c1b16ff83d
+status: experimental
+description: >
+  Detects osascript invocation carrying inline script content, and curl or wget output
+  piped directly into a shell, on macOS endpoints. Both are standard installation vectors
+  for macOS stagers and both are rare in managed enterprise use where software arrives
+  through MDM.
+references:
+  - https://attack.mitre.org/techniques/T1059/002/
+  - https://attack.mitre.org/techniques/T1105/
+author: EMO
+date: 2026-06-28
+modified: 2026-08-30
+tags:
+  - attack.execution
+  - attack.command-and-control
+  - attack.t1059.002
+  - attack.t1105
+logsource:
+  product: macos
+  category: process_creation
+detection:
+  selection_osascript:
+    Image|endswith: '/osascript'
+    CommandLine|contains:
+      - '-e '
+      - 'do shell script'
+      - 'display dialog'
+  selection_curlpipe:
+    CommandLine|contains:
+      - 'curl -fsSL'
+      - 'curl -s'
+      - 'wget -qO-'
+    CommandLine|contains|all:
+      - '|'
+      - 'sh'
+  condition: selection_osascript or selection_curlpipe
+falsepositives:
+  - Developer environment bootstrap scripts (Homebrew and similar)
+  - IT automation implemented in AppleScript
+  - Legitimate installer scripts distributed by vendors
+level: high
+fields:
+  - Image
+  - CommandLine
+  - User
+  - ParentImage
+metadata:
+  ref: DE-ATK-0019
+  durability: technique
+  adversary_profile: [A]
+  platforms: [macOS]
+  environment_assumptions:
+    - "EDR or Endpoint Security Framework telemetry reports process arguments on macOS"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0002, name: Execution}
+      - {id: TA0011, name: Command and Control}
+    techniques:
+      - {id: T1059.002, name: "Command and Scripting Interpreter: AppleScript"}
+      - {id: T1105, name: "Ingress Tool Transfer"}
+  telemetry:
+    - source: "macOS Endpoint Security Framework via EDR"
+      identifier: "ES_EVENT_TYPE_NOTIFY_EXEC"
+      default_state: "enabled"
+      enabling_config: "Ensure the EDR has Full Disk Access and the ESF entitlement; argument capture is not enabled by default in all products"
+      fields_used: [path, args, ppid, signing_id, team_id, uid]
+      volume_class: high
+      retention_required_days: 90
+  false_positives:
+    - source: "Developer bootstrap scripts"
+      frequency: "weekly in engineering"
+      discriminator: "Host is in the engineering asset group and the URL is a well-known package manager domain"
+      handling: "Reduce severity for the engineering group; do not exclude, since the same pattern delivers macOS stagers"
+    - source: "IT automation in AppleScript"
+      frequency: "daily"
+      discriminator: "Parent is the MDM agent with a valid team identifier"
+      handling: "Exclude by parent signing identity and team identifier"
+  tuning:
+    permitted:
+      - "Exclusion by parent signing identity plus team identifier for MDM agents"
+      - "Severity reduction for the engineering asset group"
+    forbidden:
+      - "Do not exclude osascript generally"
+      - "Do not exclude by URL domain alone - hosting on a reputable domain is trivial"
+  severity_model:
+    base_impact: high
+    confidence: medium
+    modifiers:
+      - "+2 if the parent process is a browser, archive utility, or disk image mount"
+      - "+1 if the script requests administrator privileges via 'with administrator privileges'"
+      - "+1 if a persistence artefact (LaunchAgent or LaunchDaemon plist) is written within 5 minutes"
+  triage:
+    - step: 1
+      question: "What is the parent process, and did the user just download or mount something?"
+      data: "Process ancestry, quarantine attribute on recently written files"
+      if_yes: "Browser or disk image parent - escalate to PB-0004 and isolate"
+      if_no: "Continue"
+    - step: 2
+      question: "Does the script request administrator privileges or write a launch item?"
+      data: "Command line content, file creation under LaunchAgents or LaunchDaemons"
+      if_yes: "Escalate to P1; treat as an installed stager"
+      if_no: "Continue"
+    - step: 3
+      question: "Is the host in the engineering group and the destination a recognised package manager?"
+      data: "Asset group, destination URL"
+      if_yes: "Document and close as FP-DeveloperBootstrap"
+      if_no: "Escalate to Tier 2"
+  response:
+    playbook: playbooks/PB-0004-endpoint-malware-execution.md
+    soar_entrypoint: soar.playbooks.execution.handle_macos_script_execution
+    automation_class: contain-with-approval
+  validation:
+    status: logic-reviewed
+    atomic_tests: ["T1059.002-1"]
+    independent_implementations: 1
+    notes: >
+      Logic reviewed against ESF exec telemetry samples. The macOS lab did not have a
+      second independent implementation available at time of authoring; this rule is
+      therefore not marked validated.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 180
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=edr os=macos event=process_exec
+    | where (match(path,"/osascript$") AND match(args,"(?i)(-e\s|do shell script)"))
+         OR (match(args,"(?i)(curl\s+-[a-zA-Z]*s|wget\s+-qO-)") AND match(args,"\|\s*(ba)?sh"))
+    | table _time host uid parent_path path args

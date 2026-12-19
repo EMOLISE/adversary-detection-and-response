@@ -1,0 +1,136 @@
+title: Model or Dataset Retrieved From an Unapproved Public Hub Into the Build or Training Environment
+id: 30ef6f72-3797-5d12-aabe-ce4d58114f2d
+status: experimental
+description: >
+  Detects retrieval of model weights or datasets from public hubs directly into build, training,
+  or serving environments, bypassing the internal mirror and its scanning. Public hubs host both
+  legitimate artefacts and deliberately poisoned ones, and the mirror exists precisely so that
+  artefacts are scanned and pinned before use.
+references:
+  - https://atlas.mitre.org/techniques/AML.T0002
+  - https://atlas.mitre.org/techniques/AML.T0058
+  - https://atlas.mitre.org/techniques/AML.T0019
+author: EMO
+date: 2026-08-10
+modified: 2026-08-30
+tags:
+  - atlas.resource-development
+  - atlas.initial-access
+  - atlas.aml.t0002
+  - atlas.aml.t0058
+  - atlas.aml.t0019
+logsource:
+  category: proxy
+detection:
+  selection_hosts:
+    dest_host|contains:
+      - 'huggingface.co'
+      - 'cdn-lfs.huggingface.co'
+      - 'kaggle.com'
+      - 'modelscope.cn'
+      - 'civitai.com'
+      - 'pytorch.org/models'
+      - 'tfhub.dev'
+  selection_download:
+    method:
+      - 'GET'
+    bytes_in|gte: 10000000
+  condition: selection_hosts and selection_download
+falsepositives:
+  - Researchers evaluating public models on approved research hosts
+  - Mirror synchronisation processes
+level: medium
+fields:
+  - src_ip
+  - user
+  - dest_host
+  - uri_path
+  - bytes_in
+metadata:
+  ref: DE-ATL-0029
+  durability: behavioural
+  adversary_profile: [D4]
+  platforms: [MLOps, Network]
+  environment_assumptions:
+    - "An internal artefact mirror exists and is the approved path for public models and datasets"
+    - "Build, training, and serving hosts are identifiable by asset group"
+  mitre:
+    framework: atlas
+    version: "current"
+    tactics:
+      - {id: AML.TA0003, name: Resource Development}
+      - {id: AML.TA0004, name: Initial Access}
+    techniques:
+      - {id: AML.T0002, name: "Acquire Public AI Artifacts"}
+      - {id: AML.T0058, name: "Publish Poisoned Models"}
+      - {id: AML.T0019, name: "Publish Poisoned Datasets"}
+  telemetry:
+    - source: "Egress proxy"
+      identifier: "Requests to public model hub hosts with byte counts"
+      default_state: "enabled"
+      enabling_config: "Ensure the proxy categorises and logs these hosts; several are commonly uncategorised and pass without record"
+      fields_used: [src_ip, user, dest_host, uri_path, bytes_in, method]
+      volume_class: very-high
+      retention_required_days: 90
+  false_positives:
+    - source: "Approved research hosts"
+      frequency: "daily"
+      discriminator: "Source host is in the research asset group where direct pulls are permitted by policy"
+      handling: "Scope the rule to build, training, and serving asset groups"
+    - source: "Mirror synchronisation"
+      frequency: "daily"
+      discriminator: "Source is the mirror host"
+      handling: "Exclude the mirror host explicitly"
+  tuning:
+    permitted:
+      - "Scoping to build, training, and serving asset groups"
+      - "Exclusion of the mirror synchronisation host"
+    forbidden:
+      - "Do not exclude a hub host wholesale; the point of the rule is that the mirror, not the hub, is the approved path"
+      - "Do not exclude serving hosts - a serving host pulling a model directly from a public hub is the highest-severity case"
+  severity_model:
+    base_impact: medium
+    confidence: medium
+    modifiers:
+      - "+3 if the destination host is a serving host"
+      - "+2 if the artefact is subsequently loaded by a training or serving process"
+      - "+1 if the artefact format is one capable of code execution on load"
+  triage:
+    - step: 1
+      question: "Which asset group is the downloading host in?"
+      data: "Asset inventory"
+      if_yes: "Serving or production build host - escalate to PB-0013 and block the artefact from use pending scanning"
+      if_no: "Research host - confirm policy permits it and close"
+    - step: 2
+      question: "Was the artefact loaded, and in what format?"
+      data: "Process telemetry on the host, artefact file extension"
+      if_yes: "Unsafe format loaded - handle jointly with DE-ATL-0014"
+      if_no: "Route the artefact through the mirror and scanning process"
+    - step: 3
+      question: "Is the source repository reputable, and does the artefact have provenance?"
+      data: "Hub metadata, maintainer history, download counts"
+      if_yes: "Mirror it, scan it, and pin the version"
+      if_no: "Quarantine and treat as a supply chain risk"
+  response:
+    playbook: playbooks/PB-0013-ai-supply-chain-compromise.md
+    soar_entrypoint: soar.playbooks.ai_resource_development.handle_public_hub_pull
+    automation_class: enrich
+  validation:
+    status: validated
+    atomic_tests: ["ATLAS-RD-001"]
+    independent_implementations: 2
+    notes: >
+      Validated by pulling a public model artefact directly to a lab build host through the
+      client library and through a direct HTTP request, confirming both are captured at the
+      proxy.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 90
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=proxy dest_host IN ("*huggingface.co*","*kaggle.com*","*modelscope.cn*","*civitai.com*","*tfhub.dev*") method=GET bytes_in>10000000
+    | lookup asset_inventory ip AS src_ip OUTPUT asset_group hostname
+    | where asset_group IN ("build","training","serving")
+    | search NOT hostname="artifact-mirror*"
+    | table _time src_ip hostname asset_group user dest_host uri_path bytes_in

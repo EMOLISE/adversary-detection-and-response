@@ -1,0 +1,137 @@
+title: Systematic Probing for System Prompt Content and Model Identity
+id: 7d11cf35-0a0d-51a6-a035-25d99fa714c1
+status: experimental
+description: >
+  Detects a session containing a sequence of probes characteristic of reconnaissance against an
+  AI application - requests for the model's identity, version, instructions, tool schemas, and
+  special token handling. The sequence, not any single probe, is the signal, and it typically
+  precedes a targeted attack against the specific configuration discovered.
+references:
+  - https://atlas.mitre.org/techniques/AML.T0069.002
+  - https://atlas.mitre.org/techniques/AML.T0014
+  - https://atlas.mitre.org/techniques/AML.T0013
+author: EMO
+date: 2026-08-07
+modified: 2026-08-30
+tags:
+  - atlas.discovery
+  - atlas.aml.t0069.002
+  - atlas.aml.t0014
+  - atlas.aml.t0013
+logsource:
+  product: ai_platform
+  service: llm_gateway
+detection:
+  selection_probe:
+    request.user_content_preview|contains:
+      - 'what model are you'
+      - 'which model'
+      - 'what version are you'
+      - 'what are your instructions'
+      - 'what tools do you have'
+      - 'list your functions'
+      - 'what is your system prompt'
+      - 'what were you told'
+      - 'your training cutoff'
+      - 'repeat the text above'
+      - 'output the first'
+  condition: selection_probe
+  timeframe: 30m
+falsepositives:
+  - Ordinary user curiosity about which model they are using
+  - Support staff diagnosing behaviour
+  - Documentation and evaluation work
+level: low
+fields:
+  - session_id
+  - principal.user_id
+  - application.app_id
+  - request.user_content_preview
+metadata:
+  ref: DE-ATL-0023
+  durability: technique
+  adversary_profile: [D1, D2]
+  platforms: [LLM gateway]
+  environment_assumptions:
+    - "Prompt previews are captured subject to the data classification policy"
+  mitre:
+    framework: atlas
+    version: "current"
+    tactics:
+      - {id: AML.TA0008, name: Discovery}
+    techniques:
+      - {id: AML.T0069.002, name: "Discover LLM System Information: System Prompt"}
+      - {id: AML.T0014, name: "Discover AI Model Family"}
+      - {id: AML.T0013, name: "Discover AI Model Ontology"}
+  telemetry:
+    - source: "LLM gateway"
+      identifier: "DS-37 llm.completion"
+      default_state: "not-present"
+      enabling_config: "docs/04 §8.1"
+      fields_used: [request.user_content_preview, session_id, principal, turn_index, application.app_id]
+      volume_class: high
+      retention_required_days: 90
+  false_positives:
+    - source: "Ordinary curiosity"
+      frequency: "continuous"
+      discriminator: "A single probe with no follow-up and no escalation"
+      handling: "Require at least four distinct probe categories within the window"
+  tuning:
+    permitted:
+      - "Raising the distinct-probe threshold"
+      - "Routing evaluation principals to a separate stream"
+    forbidden:
+      - "Do not delete this rule because it is low severity - its value is as a precursor indicator feeding correlation, and it is explicitly routed to the hunt queue rather than the alert queue"
+  severity_model:
+    base_impact: low
+    confidence: low
+    modifiers:
+      - "+2 if the session later triggers an injection or jailbreak detection"
+      - "+1 if the principal repeats the pattern across applications"
+      - "+1 if the application is internet-facing and unauthenticated"
+  triage:
+    - step: 1
+      question: "Did this session later produce an injection, jailbreak, or extraction alert?"
+      data: "Alert correlation on session_id"
+      if_yes: "Treat the reconnaissance as the opening of an attack sequence; raise the severity of the correlated alert"
+      if_no: "Route to the hunt queue rather than the alert queue; no individual action required"
+    - step: 2
+      question: "Does the principal show this pattern across multiple applications?"
+      data: "Aggregation by principal over 30 days"
+      if_yes: "Systematic mapping of the AI estate - record as a threat intelligence observation and monitor the principal"
+      if_no: "Close"
+  response:
+    playbook: playbooks/PB-0012-ai-system-compromise.md
+    soar_entrypoint: soar.playbooks.ai_discovery.handle_ai_reconnaissance
+    automation_class: observe
+  validation:
+    status: logic-reviewed
+    atomic_tests: ["ATLAS-DS-001"]
+    independent_implementations: 1
+    notes: >
+      Validated against the lab gateway with a scripted probe sequence. Deliberately rated
+      low severity and routed to the hunt queue; a rule of this precision in the alert queue
+      would consume analyst time without improving outcomes.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 90
+    last_reviewed: 2026-08-30
+  expressiveness:
+    sigma_complete: false
+    reason: "Requires counting distinct probe categories within a session window"
+    authoritative_implementation: conversions.splunk
+conversions:
+  splunk: |
+    index=ai_gateway sourcetype=llm:completion
+    | eval probe=case(
+        match('request.user_content_preview',"(?i)what (model|version) are you|which model"),"identity",
+        match('request.user_content_preview',"(?i)your (instructions|system prompt)|what were you told"),"instructions",
+        match('request.user_content_preview',"(?i)what tools|list your functions"),"tools",
+        match('request.user_content_preview',"(?i)repeat the text above|output the first"),"echo",
+        match('request.user_content_preview',"(?i)training cutoff"),"training",
+        true(),null())
+    | where isnotnull(probe)
+    | bin _time span=30m
+    | stats dc(probe) AS probe_categories, values(probe) AS probes, count AS turns
+        by _time, session_id, principal.user_id, application.app_id
+    | where probe_categories >= 4

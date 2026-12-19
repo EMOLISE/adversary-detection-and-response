@@ -1,0 +1,140 @@
+title: WinRM or WMI Remote Execution Originating From a Workstation
+id: af2c9862-4982-5184-a6f9-928370239c34
+status: experimental
+description: >
+  Detects remote command execution over WinRM or WMI where the initiating host is a
+  workstation rather than a management server. Workstations are not administration
+  platforms in a tiered administrative model, so workstation-originated remote execution
+  either indicates a policy violation or an adversary operating from a compromised endpoint.
+references:
+  - https://attack.mitre.org/techniques/T1021/006/
+  - https://attack.mitre.org/techniques/T1047/
+author: EMO
+date: 2026-07-18
+modified: 2026-08-30
+tags:
+  - attack.lateral-movement
+  - attack.execution
+  - attack.t1021.006
+  - attack.t1047
+logsource:
+  product: windows
+  service: security
+detection:
+  selection_logon:
+    EventID: 4624
+    LogonType: '3'
+    ProcessName|endswith:
+      - '\wsmprovhost.exe'
+      - '\WmiPrvSE.exe'
+      - '\svchost.exe'
+  selection_winrm_process:
+    ParentImage|endswith:
+      - '\wsmprovhost.exe'
+      - '\WmiPrvSE.exe'
+  condition: selection_logon or selection_winrm_process
+falsepositives:
+  - Administrators using privileged access workstations for legitimate remote management
+  - Configuration management agents
+  - Monitoring systems collecting via WinRM
+level: high
+fields:
+  - IpAddress
+  - TargetUserName
+  - ProcessName
+  - ParentImage
+  - CommandLine
+metadata:
+  ref: DE-ATK-0053
+  durability: behavioural
+  adversary_profile: [A, B]
+  platforms: [Windows]
+  environment_assumptions:
+    - "Asset inventory distinguishes workstations, servers, and privileged access workstations"
+    - "A tiered administration model is in place, so that management originates from designated hosts"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0008, name: Lateral Movement}
+      - {id: TA0002, name: Execution}
+    techniques:
+      - {id: T1021.006, name: "Remote Services: Windows Remote Management"}
+      - {id: T1047, name: "Windows Management Instrumentation"}
+  telemetry:
+    - source: "Windows Security"
+      identifier: "EventID 4624 with LogonType 3 and ProcessName"
+      default_state: "enabled"
+      enabling_config: "Logon auditing is enabled by default in most baselines"
+      fields_used: [IpAddress, TargetUserName, LogonType, ProcessName, WorkstationName]
+      volume_class: high
+      retention_required_days: 180
+    - source: "Sysmon"
+      identifier: "Event ID 1 with parent wsmprovhost.exe or WmiPrvSE.exe"
+      default_state: "not-installed"
+      enabling_config: "docs/04 §3.2"
+      fields_used: [Image, ParentImage, CommandLine, User]
+      volume_class: high
+      retention_required_days: 90
+  false_positives:
+    - source: "Privileged access workstations"
+      frequency: "daily"
+      discriminator: "Source host is designated as a privileged access workstation in the asset inventory"
+      handling: "Exclude designated privileged access workstations by asset group"
+    - source: "Configuration management and monitoring"
+      frequency: "continuous"
+      discriminator: "Source is an inventoried management server"
+      handling: "Scope the rule to workstation-origin traffic only"
+  tuning:
+    permitted:
+      - "Exclusion of designated privileged access workstations by asset group"
+    forbidden:
+      - "Do not exclude by account; an administrator account used from an ordinary workstation is exactly the condition of interest"
+      - "Do not exclude WinRM broadly because a monitoring product uses it - scope by source instead"
+  severity_model:
+    base_impact: high
+    confidence: medium
+    modifiers:
+      - "+2 if the target is tier-0"
+      - "+1 if the executing command line shows discovery, credential access, or file transfer"
+      - "+1 if the same source reaches multiple targets within an hour"
+      - "-2 if the source is a designated privileged access workstation"
+  triage:
+    - step: 1
+      question: "Is the source host a designated administration platform?"
+      data: "IpAddress, asset inventory"
+      if_yes: "Close as FP-PAW after confirming the account is appropriate for the target tier"
+      if_no: "Continue at high priority"
+    - step: 2
+      question: "What command was executed on the target?"
+      data: "Process creation with wsmprovhost or WmiPrvSE parent on the target"
+      if_yes: "Discovery, credential access, or transfer - escalate to PB-0006 at P1 and isolate both hosts"
+      if_no: "Continue"
+    - step: 3
+      question: "How many targets has this source reached?"
+      data: "Aggregation by source host over 4 hours"
+      if_yes: "Active lateral movement - declare an incident"
+      if_no: "Contact the account owner; if unconfirmed, contain"
+  response:
+    playbook: playbooks/PB-0006-lateral-movement.md
+    soar_entrypoint: soar.playbooks.lateral_movement.handle_remote_management_execution
+    automation_class: contain-with-approval
+  validation:
+    status: validated
+    atomic_tests: ["T1021.006-1", "T1047-1"]
+    independent_implementations: 2
+    notes: >
+      Validated with a WinRM remote session and with a WMI process creation call, both
+      initiated from a lab workstation against a lab server.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 180
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=sysmon EventCode=1 ParentImage IN ("*\\wsmprovhost.exe","*\\WmiPrvSE.exe")
+    | join type=left host
+        [ search index=wineventlog EventCode=4624 LogonType=3 | fields host IpAddress TargetUserName ]
+    | lookup asset_inventory ip AS IpAddress OUTPUT asset_class
+    | where asset_class="workstation"
+    | table _time host IpAddress TargetUserName ParentImage Image CommandLine

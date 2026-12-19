@@ -1,0 +1,139 @@
+title: File Access Volume Substantially Exceeding the Principal's Role Baseline
+id: 4742e6b2-cf8e-511a-bd4a-d61fba74dae9
+status: experimental
+description: >
+  Detects a principal accessing a volume of files, or a breadth of repositories, well beyond
+  their established baseline and beyond the norm for their role. This is the primary
+  detection surface for insider data theft, where every individual access is authorised and
+  only the aggregate pattern is anomalous.
+references:
+  - https://attack.mitre.org/techniques/T1005/
+  - https://attack.mitre.org/techniques/T1213/
+author: EMO
+date: 2026-07-21
+modified: 2026-08-30
+tags:
+  - attack.collection
+  - attack.t1005
+  - attack.t1213
+logsource:
+  product: m365
+  service: unified_audit_log
+detection:
+  selection:
+    Operation:
+      - 'FileAccessed'
+      - 'FileDownloaded'
+      - 'FileSyncDownloadedFull'
+      - 'FilePreviewed'
+  condition: selection
+  timeframe: 24h
+falsepositives:
+  - Migration and archival projects
+  - Legal discovery and audit activity
+  - New starters reading broadly during onboarding
+level: medium
+fields:
+  - UserId
+  - Operation
+  - ObjectId
+  - SiteUrl
+  - ClientIP
+metadata:
+  ref: DE-ATK-0058
+  durability: behavioural
+  adversary_profile: [C, B]
+  platforms: [M365, File shares, GitHub]
+  environment_assumptions:
+    - "Per-principal and per-role access baselines are maintained over at least 60 days"
+    - "Repository and site ownership is mapped to organisational units"
+  governance: requires_hr_legal_review
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0009, name: Collection}
+    techniques:
+      - {id: T1005, name: "Data from Local System"}
+      - {id: T1213, name: "Data from Information Repositories"}
+  telemetry:
+    - source: "Microsoft 365 unified audit log"
+      identifier: "File access and download operations"
+      default_state: "enabled"
+      enabling_config: "Ensure SharePoint and OneDrive auditing is enabled at the required detail level"
+      fields_used: [UserId, Operation, ObjectId, SiteUrl, ClientIP, UserAgent]
+      volume_class: very-high
+      retention_required_days: 365
+    - source: "GitHub Enterprise audit log"
+      identifier: "Repository clone and download events"
+      default_state: "enabled"
+      enabling_config: "Enable the audit log streaming endpoint including Git events"
+      fields_used: [actor, repo, action, actor_ip]
+      volume_class: medium
+      retention_required_days: 365
+  false_positives:
+    - source: "Migration, discovery, and audit projects"
+      frequency: "monthly"
+      discriminator: "A documented project exists, the principal is a member of the project team, and access is confined to project scope"
+      handling: "Suppress within the documented project window and scope only"
+  tuning:
+    permitted:
+      - "Scoped, time-limited suppression during documented migration or discovery projects"
+    forbidden:
+      - "Do not exclude departing employees - the notice period is the highest-risk window for this profile"
+      - "Do not exclude privileged users or IT staff"
+  severity_model:
+    base_impact: medium
+    confidence: low
+    modifiers:
+      - "+2 if the principal is under notice or has a recorded resignation date"
+      - "+2 if access spans repositories outside the principal's project assignments"
+      - "+1 if a large archive creation or outbound transfer follows"
+      - "+1 if access occurs outside the principal's normal hours"
+  triage:
+    - step: 1
+      question: "Has the access pattern been authorised through a documented project?"
+      data: "Project records, principal's team membership"
+      if_yes: "Verify scope alignment and close"
+      if_no: "Continue - note that this rule requires HR and legal engagement before investigative steps that identify the individual"
+    - step: 2
+      question: "Does the accessed content fall outside the principal's assigned scope?"
+      data: "Repository and site ownership mapping, principal's assignments"
+      if_yes: "Escalate to PB-0011 following the insider procedure, engaging HR and legal before further investigation"
+      if_no: "Continue"
+    - step: 3
+      question: "Is there corroborating staging or transfer activity?"
+      data: "Archive creation, outbound transfer, removable media, personal cloud storage access"
+      if_yes: "Escalate to P1 under PB-0011 with evidence preservation"
+      if_no: "Record and monitor; do not contact the individual without HR and legal direction"
+  response:
+    playbook: playbooks/PB-0011-insider-data-theft.md
+    soar_entrypoint: soar.playbooks.collection.handle_mass_file_access
+    automation_class: observe
+  validation:
+    status: logic-reviewed
+    atomic_tests: []
+    independent_implementations: 0
+    notes: >
+      Logic reviewed against replayed audit data with synthetic baselines. The rule's value
+      depends entirely on baseline quality and cannot be meaningfully validated outside a
+      production estate; that limitation is stated rather than concealed.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 180
+    last_reviewed: 2026-08-30
+  expressiveness:
+    sigma_complete: false
+    reason: "Requires per-principal and per-role statistical baselining"
+    authoritative_implementation: conversions.splunk
+conversions:
+  splunk: |
+    index=o365 Operation IN ("FileAccessed","FileDownloaded","FileSyncDownloadedFull")
+    | bin _time span=24h
+    | stats count AS accesses, dc(SiteUrl) AS distinct_sites by _time, UserId
+    | lookup access_baseline principal AS UserId OUTPUT mean_accesses stdev_accesses role
+    | eval z=(accesses-mean_accesses)/coalesce(stdev_accesses,1)
+    | where z > 4 AND accesses > 300
+    | lookup hr_status principal AS UserId OUTPUT notice_period
+    | eval severity=case(notice_period="yes","high", z>8,"high", true(),"medium")
+    | table _time UserId role accesses mean_accesses z distinct_sites notice_period severity

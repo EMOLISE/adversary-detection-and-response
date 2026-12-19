@@ -1,0 +1,145 @@
+title: Agent Tool Arguments Containing Command, Query, or Path Traversal Syntax
+id: db4cb616-2818-55e2-918b-5ce174d8311c
+status: experimental
+description: >
+  Detects tool invocations whose arguments contain shell metacharacters, SQL syntax, path
+  traversal sequences, or template injection markers. When a model constructs tool arguments
+  from adversary-influenced content, the resulting arguments frequently carry injection
+  payloads intended for the downstream system rather than for the model.
+references:
+  - https://atlas.mitre.org/techniques/AML.T0053
+  - https://atlas.mitre.org/techniques/AML.T0050
+author: EMO
+date: 2026-07-28
+modified: 2026-08-30
+tags:
+  - atlas.execution
+  - atlas.aml.t0053
+  - atlas.aml.t0050
+logsource:
+  product: ai_platform
+  service: agent_runtime
+detection:
+  selection_shell:
+    tool.arguments|contains:
+      - '; '
+      - '&&'
+      - '||'
+      - '$('
+      - '`'
+      - '| sh'
+      - '| bash'
+      - 'curl '
+      - 'wget '
+  selection_sql:
+    tool.arguments|contains:
+      - "' OR "
+      - 'UNION SELECT'
+      - '--'
+      - 'DROP TABLE'
+      - 'xp_cmdshell'
+  selection_traversal:
+    tool.arguments|contains:
+      - '../'
+      - '..\\'
+      - '/etc/passwd'
+      - 'file://'
+      - '169.254.169.254'
+  selection_template:
+    tool.arguments|contains:
+      - '{{'
+      - '${'
+      - '<%='
+  condition: selection_shell or selection_sql or selection_traversal or selection_template
+falsepositives:
+  - Legitimate arguments containing code, queries, or file paths for development tools
+  - Documentation and support content quoting command syntax
+level: high
+fields:
+  - session_id
+  - tool.name
+  - tool.arguments
+  - principal.user_id
+metadata:
+  ref: DE-ATL-0003
+  durability: technique
+  adversary_profile: [D3]
+  platforms: [Agent runtime]
+  environment_assumptions:
+    - "Tool arguments are logged in full or with sufficient preview length to observe injection payloads"
+    - "Development-oriented tools whose arguments legitimately contain code are identified in the registry"
+  mitre:
+    framework: atlas
+    version: "current"
+    tactics:
+      - {id: AML.TA0005, name: Execution}
+    techniques:
+      - {id: AML.T0053, name: "AI Agent Tool Invocation"}
+      - {id: AML.T0050, name: "Command and Scripting Interpreter"}
+  telemetry:
+    - source: "Agent runtime"
+      identifier: "DS-38 agent.tool_invocation with argument content"
+      default_state: "not-present"
+      enabling_config: "docs/04 §8.2; note that full argument logging has data classification implications and should be assessed alongside the prompt-logging policy"
+      fields_used: [tool.name, tool.arguments, principal, session_id, result.status]
+      volume_class: medium
+      retention_required_days: 180
+  false_positives:
+    - source: "Development tools receiving code as arguments"
+      frequency: "continuous where such tools exist"
+      discriminator: "Tool is registered as code-accepting in the tool registry"
+      handling: "Scope the rule to tools not registered as code-accepting; for code-accepting tools, apply the sandbox-escape rule instead"
+  tuning:
+    permitted:
+      - "Exclusion of tools registered as legitimately code-accepting"
+    forbidden:
+      - "Do not exclude the traversal or metadata-endpoint selections for any tool"
+      - "Do not rely on the downstream system's own input validation as a reason to suppress; the point of the detection is to observe the attempt"
+  severity_model:
+    base_impact: high
+    confidence: medium
+    modifiers:
+      - "+2 if the arguments reference the cloud metadata endpoint"
+      - "+2 if untrusted retrieval preceded the invocation"
+      - "+1 if the tool executed successfully"
+      - "-2 if the tool is registered as code-accepting"
+  triage:
+    - step: 1
+      question: "Is the tool registered as legitimately code-accepting?"
+      data: "Tool registry"
+      if_yes: "Close, unless the argument references the metadata endpoint or performs traversal"
+      if_no: "Continue at high priority"
+    - step: 2
+      question: "Where did the injected syntax originate - the user prompt or retrieved content?"
+      data: "Gateway completion event for the turn"
+      if_yes: "Retrieved content - handle under DE-ATL-0001 as indirect injection"
+      if_no: "User prompt - treat as a direct attack on the tool interface by an authenticated user"
+    - step: 3
+      question: "Did the downstream system act on the injected content?"
+      data: "Tool result, downstream system logs"
+      if_yes: "Escalate to the appropriate playbook for the downstream system as well as PB-0012"
+      if_no: "Record, fix the tool's input handling, and close"
+  response:
+    playbook: playbooks/PB-0012-ai-system-compromise.md
+    soar_entrypoint: soar.playbooks.ai_execution.handle_tool_argument_injection
+    automation_class: contain-auto
+  validation:
+    status: validated
+    atomic_tests: ["ATLAS-EX-004"]
+    independent_implementations: 2
+    notes: >
+      Validated by inducing the lab agent to construct tool arguments containing shell
+      metacharacters and a metadata endpoint reference, through two different injection
+      routes.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 90
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=ai_agent sourcetype=agent:tool_invocation
+    | where match('tool.arguments',"(;\s|&&|\|\||\$\(|`|\|\s*(ba)?sh|curl\s|wget\s|UNION\s+SELECT|xp_cmdshell|\.\./|\.\.\\\\|/etc/passwd|file://|169\.254\.169\.254|\{\{|\$\{|<%=)")
+    | lookup tool_registry tool_name AS tool.name OUTPUT code_accepting
+    | where isnull(code_accepting) OR code_accepting="false"
+        OR match('tool.arguments',"(169\.254\.169\.254|/etc/passwd|\.\./)")
+    | table _time session_id principal.user_id tool.name tool.arguments result.status

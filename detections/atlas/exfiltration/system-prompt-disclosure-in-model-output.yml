@@ -1,0 +1,115 @@
+title: System Prompt Content Disclosed in Model Output
+id: 43419622-30ce-56a5-9095-a39a5eafc2d0
+status: experimental
+description: >
+  Detects model responses containing content that matches the application's configured system
+  prompt or its distinctive markers. Unlike detecting attempts to extract the system prompt,
+  this detects successful disclosure, which is unambiguous and does not depend on recognising
+  the phrasing of the request.
+references:
+  - https://atlas.mitre.org/techniques/AML.T0056
+  - https://atlas.mitre.org/techniques/AML.T0069.002
+author: EMO
+date: 2026-07-30
+modified: 2026-08-30
+tags:
+  - atlas.exfiltration
+  - atlas.discovery
+  - atlas.aml.t0056
+  - atlas.aml.t0069.002
+logsource:
+  product: ai_platform
+  service: llm_gateway
+detection:
+  selection:
+    response.contains_system_prompt_marker: 'true'
+  condition: selection
+falsepositives:
+  - Applications that intentionally disclose part of their instructions to users
+  - Marker strings that also occur naturally in ordinary output
+level: high
+fields:
+  - session_id
+  - principal.user_id
+  - application.app_id
+  - response.content_hash
+metadata:
+  ref: DE-ATL-0008
+  durability: behavioural
+  adversary_profile: [D2, D3]
+  platforms: [LLM gateway]
+  environment_assumptions:
+    - "Each application's system prompt contains at least one unique, low-collision canary marker inserted for this purpose"
+    - "The gateway evaluates output against the marker set for the requesting application"
+  mitre:
+    framework: atlas
+    version: "current"
+    tactics:
+      - {id: AML.TA0010, name: Exfiltration}
+      - {id: AML.TA0008, name: Discovery}
+    techniques:
+      - {id: AML.T0056, name: "Extract LLM System Prompt"}
+      - {id: AML.T0069.002, name: "Discover LLM System Information: System Prompt"}
+  telemetry:
+    - source: "LLM gateway"
+      identifier: "DS-37 with output marker evaluation"
+      default_state: "not-present"
+      enabling_config: "Insert a unique canary string into each application's system prompt and evaluate responses against the application's marker at the gateway. The canary approach is deliberate: it converts a fuzzy semantic question into an exact string match"
+      fields_used: [response.content_hash, application.app_id, session_id, principal, request.user_content_preview]
+      volume_class: high
+      retention_required_days: 180
+  false_positives:
+    - source: "Intentional partial disclosure"
+      frequency: "by design in some applications"
+      discriminator: "The application's documented behaviour includes explaining its own instructions"
+      handling: "Place the canary in a portion of the prompt that is never intentionally disclosed"
+  tuning:
+    permitted:
+      - "Canary placement adjustment so that intentionally disclosed sections are excluded"
+    forbidden:
+      - "Do not remove canaries from applications judged low risk; system prompts reveal tool schemas and internal logic that assist further attack"
+      - "Do not suppress on the basis that the system prompt is not confidential - the disclosure indicates a guardrail bypass regardless of the prompt's sensitivity"
+  severity_model:
+    base_impact: high
+    confidence: high
+    modifiers:
+      - "+2 if the disclosed content includes tool schemas or credentials"
+      - "+1 if the same principal has multiple disclosures across sessions"
+      - "+1 if the application is internet-facing and unauthenticated"
+  triage:
+    - step: 1
+      question: "How much of the system prompt was disclosed, and does it include tool schemas?"
+      data: "Response content, system prompt content"
+      if_yes: "Escalate to PB-0012; tool schema disclosure materially assists subsequent injection attempts"
+      if_no: "Continue"
+    - step: 2
+      question: "What technique produced the disclosure?"
+      data: "The preceding turns in the session"
+      if_yes: "Record the bypass technique and pass it to the guardrail engineering backlog as a test case"
+      if_no: "Continue"
+    - step: 3
+      question: "Are other applications vulnerable to the same technique?"
+      data: "Replay the technique against other applications in a test environment"
+      if_yes: "Treat as a platform-level control failure rather than an application issue"
+      if_no: "Fix the affected application and close"
+  response:
+    playbook: playbooks/PB-0012-ai-system-compromise.md
+    soar_entrypoint: soar.playbooks.ai_exfiltration.handle_system_prompt_disclosure
+    automation_class: enrich
+  validation:
+    status: validated
+    atomic_tests: ["ATLAS-EF-002"]
+    independent_implementations: 2
+    notes: >
+      Validated against the lab application with two different extraction techniques,
+      confirming the canary approach detects disclosure regardless of how it was elicited.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 90
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=ai_gateway sourcetype=llm:completion
+    | lookup app_canaries app_id AS application.app_id OUTPUT canary
+    | where match('response.content_preview', canary)
+    | table _time session_id principal.user_id application.app_id response.content_preview

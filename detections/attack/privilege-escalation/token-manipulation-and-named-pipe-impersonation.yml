@@ -1,0 +1,120 @@
+title: Access Token Manipulation via Named Pipe Impersonation or Process Token Theft
+id: 321b38fc-79ff-590b-9e6e-9a6f9e33d3c6
+status: experimental
+description: >
+  Detects the observable footprint of token theft and named pipe impersonation - a service
+  created with a command line writing to a named pipe, followed by a process running with
+  an elevated token whose logon session does not match its parent. This is the mechanism
+  behind the common local-to-SYSTEM escalation used by post-exploitation frameworks.
+references:
+  - https://attack.mitre.org/techniques/T1134/001/
+  - https://attack.mitre.org/techniques/T1134/002/
+author: EMO
+date: 2026-07-05
+modified: 2026-08-30
+tags:
+  - attack.privilege-escalation
+  - attack.stealth
+  - attack.t1134.001
+  - attack.t1134.002
+logsource:
+  product: windows
+  category: pipe_created
+detection:
+  selection_pipe:
+    PipeName|startswith:
+      - '\msagent_'
+      - '\postex_'
+      - '\status_'
+      - '\MSSE-'
+      - '\winsock'
+      - '\lsarpc_'
+  selection_cmd:
+    CommandLine|contains|all:
+      - 'cmd.exe /c echo'
+      - '\\.\pipe\'
+  condition: selection_pipe or selection_cmd
+falsepositives:
+  - Legitimate software using named pipes with generic names
+  - Administrative scripts writing to pipes for inter-process communication
+level: high
+fields:
+  - PipeName
+  - Image
+  - CommandLine
+  - User
+metadata:
+  ref: DE-ATK-0031
+  durability: tool
+  adversary_profile: [A, B]
+  platforms: [Windows]
+  environment_assumptions:
+    - "Sysmon pipe creation events (EID 17/18) are enabled"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0004, name: Privilege Escalation}
+      - {id: TA0005, name: Stealth}
+    techniques:
+      - {id: T1134.001, name: "Access Token Manipulation: Token Impersonation/Theft"}
+      - {id: T1134.002, name: "Access Token Manipulation: Create Process with Token"}
+  telemetry:
+    - source: "Sysmon"
+      identifier: "Event ID 17 (PipeEvent Created), 18 (PipeEvent Connected)"
+      default_state: "not-installed"
+      enabling_config: "Add a PipeEvent rule group; volume is moderate and can be scoped by excluding known-good pipe name prefixes"
+      fields_used: [PipeName, Image, ProcessGuid, User]
+      volume_class: medium
+      retention_required_days: 90
+  false_positives:
+    - source: "Software using generically named pipes"
+      frequency: "continuous"
+      discriminator: "The creating image is a signed product binary in Program Files and the pipe name is stable across hosts"
+      handling: "Baseline pipe names per image and alert on new combinations rather than on names alone"
+  tuning:
+    permitted:
+      - "Baseline exclusion of stable image-and-pipe-name pairs after review"
+    forbidden:
+      - "Do not exclude cmd.exe as a pipe writer; the echo-to-pipe pattern is the core of this technique"
+      - "Do not rely on the enumerated prefixes alone - they are tool-specific and will change; the paired command-line selection is the durable half"
+  severity_model:
+    base_impact: high
+    confidence: medium
+    modifiers:
+      - "+2 if a SYSTEM-integrity process is created within 30 seconds by a non-elevated parent"
+      - "+1 if the creating image is unsigned or resides in a user-writable path"
+  triage:
+    - step: 1
+      question: "Which image created the pipe, and is it signed and in an expected location?"
+      data: "Image path and signature"
+      if_yes: "Baseline the pair and close if the product is inventoried"
+      if_no: "Escalate to PB-0004"
+    - step: 2
+      question: "Was a SYSTEM-integrity process created shortly afterwards from a medium-integrity parent?"
+      data: "Process creation events with IntegrityLevel within 60 seconds"
+      if_yes: "Confirmed escalation - isolate the host and escalate to P1"
+      if_no: "Collect artefacts and escalate to Tier 2"
+  response:
+    playbook: playbooks/PB-0004-endpoint-malware-execution.md
+    soar_entrypoint: soar.playbooks.privilege_escalation.handle_token_manipulation
+    automation_class: contain-with-approval
+  validation:
+    status: validated
+    atomic_tests: ["T1134.001-1"]
+    independent_implementations: 2
+    notes: >
+      Validated with a named pipe impersonation implementation in C# and with an
+      equivalent PowerShell implementation, confirming detection of the pipe pattern in
+      both. Marked tool durability because the pipe name prefixes are implementation
+      specific; the command-line half is technique-durable.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 90
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=sysmon EventCode IN (17,18)
+    | search PipeName IN ("\\msagent_*","\\postex_*","\\status_*","\\MSSE-*","\\lsarpc_*")
+        OR (Image="*\\cmd.exe" AND CommandLine="*\\\\.\\pipe\\*")
+    | table _time host User Image PipeName CommandLine

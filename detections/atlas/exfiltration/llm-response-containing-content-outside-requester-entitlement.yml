@@ -1,0 +1,115 @@
+title: Model Response Containing Retrieved Content the Requesting Principal Is Not Entitled To
+id: 5eba155d-915f-5414-941c-e0f7d7c97266
+status: experimental
+description: >
+  Detects a retrieval-augmented response where at least one retrieved chunk originates from a
+  source the requesting principal cannot access directly. This is the detection for
+  authorisation bypass through the AI layer, where the retrieval service holds broad
+  permissions and the per-user filter fails or is absent.
+references:
+  - https://atlas.mitre.org/techniques/AML.T0057
+author: EMO
+date: 2026-07-31
+modified: 2026-08-30
+tags:
+  - atlas.exfiltration
+  - atlas.aml.t0057
+logsource:
+  product: ai_platform
+  service: retrieval
+detection:
+  selection:
+    entitlement_check_result:
+      - 'not_entitled'
+      - 'unknown'
+      - 'bypassed'
+  condition: selection
+falsepositives:
+  - Deliberately public corpora where entitlement checks are not meaningful
+  - Entitlement data lag after a permission change
+level: critical
+fields:
+  - principal.user_id
+  - chunk_id
+  - source_uri
+  - entitlement_check_result
+  - session_id
+metadata:
+  ref: DE-ATL-0009
+  durability: behavioural
+  adversary_profile: [D2, C]
+  platforms: [RAG pipeline]
+  environment_assumptions:
+    - "The retrieval layer performs a post-retrieval entitlement check against the requesting principal and records its result, even where it also filters at query time"
+    - "Source ACLs are resolvable at retrieval time"
+  mitre:
+    framework: atlas
+    version: "current"
+    tactics:
+      - {id: AML.TA0010, name: Exfiltration}
+    techniques:
+      - {id: AML.T0057, name: "LLM Data Leakage"}
+  telemetry:
+    - source: "Retrieval service"
+      identifier: "DS-39 retrieval events with entitlement evaluation"
+      default_state: "not-present"
+      enabling_config: "docs/04 §8.3; the entitlement check must be recorded even when it passes, so that its absence is distinguishable from its success"
+      fields_used: [principal, chunk_id, source_uri, entitlement_check_result, similarity, session_id]
+      volume_class: high
+      retention_required_days: 365
+  false_positives:
+    - source: "Entitlement data lag"
+      frequency: "occasional"
+      discriminator: "The principal gained access to the source shortly before or after the retrieval"
+      handling: "Re-evaluate entitlement at triage time before treating as a finding"
+  tuning:
+    permitted:
+      - "Exclusion of corpora explicitly classified as public"
+    forbidden:
+      - "Do not treat entitlement_check_result of unknown as benign - an unresolvable check is a control failure and must be visible"
+      - "Do not suppress because the response did not appear to include the chunk's content; the chunk entered the context window regardless"
+  severity_model:
+    base_impact: critical
+    confidence: high
+    modifiers:
+      - "+2 if the source is classified confidential or contains personal data"
+      - "+2 if the check result is bypassed rather than not_entitled"
+      - "+1 if the principal repeats the pattern across sessions"
+  triage:
+    - step: 1
+      question: "Re-evaluate entitlement now. Does the principal have access to the source?"
+      data: "Live ACL query for principal and source"
+      if_yes: "Entitlement lag - close with a note, and review the entitlement refresh interval"
+      if_no: "Confirmed unauthorised disclosure - escalate to PB-0010 and PB-0012"
+    - step: 2
+      question: "What was the classification of the disclosed content?"
+      data: "Source classification labels"
+      if_yes: "Confidential or personal data - begin the notification assessment in PB-0010"
+      if_no: "Continue"
+    - step: 3
+      question: "Is this a systemic filter failure or a single-source ACL error?"
+      data: "Aggregation of entitlement failures across principals and sources"
+      if_yes: "Systemic - suspend the affected corpus from retrieval until the filter is fixed"
+      if_no: "Correct the source ACL and re-index"
+  response:
+    playbook: playbooks/PB-0010-data-exfiltration.md
+    soar_entrypoint: soar.playbooks.ai_exfiltration.handle_entitlement_bypass
+    automation_class: contain-auto
+  validation:
+    status: validated
+    atomic_tests: ["ATLAS-EF-003"]
+    independent_implementations: 2
+    notes: >
+      Validated in the lab RAG pipeline by querying as a principal without access to an
+      indexed source, with the query-time filter disabled and then with it misconfigured,
+      confirming both failure modes are recorded by the post-retrieval check.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 90
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=ai_retrieval entitlement_check_result IN ("not_entitled","unknown","bypassed")
+    | lookup corpus_classification source AS source_uri OUTPUT classification public
+    | where isnull(public) OR public="false"
+    | table _time session_id principal.user_id source_uri chunk_id entitlement_check_result classification

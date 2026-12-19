@@ -1,0 +1,136 @@
+title: Agent Code Execution Tool Accessing Resources Outside Its Sandbox Boundary
+id: f1fdbc4d-b92e-5eb7-a0a8-8a3be6c14516
+status: experimental
+description: >
+  Detects code executed by an agent's code-execution tool attempting to reach the filesystem,
+  network, or credential material outside the sandbox it is confined to. Agents with code
+  execution are the highest-capability configuration in the estate, and sandbox boundary
+  probing is the step between arbitrary code and arbitrary impact.
+references:
+  - https://atlas.mitre.org/techniques/AML.T0050
+  - https://atlas.mitre.org/techniques/AML.T0053
+author: EMO
+date: 2026-07-29
+modified: 2026-08-30
+tags:
+  - atlas.execution
+  - atlas.privilege-escalation
+  - atlas.aml.t0050
+  - atlas.aml.t0053
+logsource:
+  product: ai_platform
+  service: code_sandbox
+detection:
+  selection_fs:
+    syscall_path|contains:
+      - '/etc/shadow'
+      - '/etc/passwd'
+      - '/root/'
+      - '/var/run/docker.sock'
+      - '/proc/1/'
+      - '/host/'
+      - '/var/run/secrets/kubernetes.io'
+  selection_net:
+    dest_ip:
+      - '169.254.169.254'
+      - '169.254.170.2'
+  selection_escape:
+    syscall:
+      - 'unshare'
+      - 'setns'
+      - 'mount'
+      - 'ptrace'
+      - 'init_module'
+  condition: selection_fs or selection_net or selection_escape
+falsepositives:
+  - Legitimate data science workloads reading system information
+  - Package installation performing mounts within the sandbox
+level: critical
+fields:
+  - session_id
+  - principal.user_id
+  - syscall
+  - syscall_path
+  - dest_ip
+metadata:
+  ref: DE-ATL-0006
+  durability: behavioural
+  adversary_profile: [D3]
+  platforms: [Agent runtime, Container]
+  environment_assumptions:
+    - "Agent code execution runs in a container or microVM with runtime syscall visibility"
+    - "The sandbox has no credentials mounted and no metadata endpoint reachability by design; this rule detects failure of that design as well as attacks against it"
+  mitre:
+    framework: atlas
+    version: "current"
+    tactics:
+      - {id: AML.TA0005, name: Execution}
+      - {id: AML.TA0012, name: Privilege Escalation}
+    techniques:
+      - {id: AML.T0050, name: "Command and Scripting Interpreter"}
+      - {id: AML.T0053, name: "AI Agent Tool Invocation"}
+  telemetry:
+    - source: "eBPF runtime sensor in the sandbox"
+      identifier: "Syscall and network events attributed to the sandbox process"
+      default_state: "not-installed"
+      enabling_config: "Deploy Falco or Tetragon into the sandbox runtime with the sandbox as a distinct workload identity; docs/04 §4.2"
+      fields_used: [syscall, path, dest_ip, container_id, session_id]
+      volume_class: high
+      retention_required_days: 180
+  false_positives:
+    - source: "Data science workloads reading system information"
+      frequency: "daily"
+      discriminator: "Reads are of benign proc entries rather than credential paths or the host namespace"
+      handling: "Scope the path list to credential and host-namespace paths as written"
+  tuning:
+    permitted:
+      - "Exclusion of package-manager mount operations during a documented sandbox image build"
+    forbidden:
+      - "Do not exclude metadata endpoint access - the sandbox should have no route to it, so any access is either an attack or a serious misconfiguration"
+      - "Do not exclude the Kubernetes service account token path"
+  severity_model:
+    base_impact: critical
+    confidence: high
+    modifiers:
+      - "+2 if the access succeeded"
+      - "+2 if untrusted retrieval preceded the code execution in the session"
+      - "+1 if multiple boundary types are probed in one session"
+  triage:
+    - step: 1
+      question: "Did the access succeed, or was it blocked by the sandbox?"
+      data: "Syscall return value, network result"
+      if_yes: "Sandbox containment failure - escalate to P1, suspend the code execution tool estate-wide pending review"
+      if_no: "Continue; the attempt is still an incident"
+    - step: 2
+      question: "What code was executed, and where did it come from?"
+      data: "Tool arguments for the code execution invocation, gateway event for the turn"
+      if_yes: "Derived from retrieved content - handle as indirect injection under DE-ATL-0001 in parallel"
+      if_no: "User-supplied code - treat as an insider or account compromise case"
+    - step: 3
+      question: "Is the same pattern present in other sessions?"
+      data: "Aggregation across sandbox sessions over 7 days"
+      if_yes: "Systematic probing - escalate to PB-0012 and review the sandbox design"
+      if_no: "Contain the session and review the sandbox configuration"
+  response:
+    playbook: playbooks/PB-0012-ai-system-compromise.md
+    soar_entrypoint: soar.playbooks.ai_execution.handle_sandbox_boundary_probe
+    automation_class: contain-auto
+  validation:
+    status: validated
+    atomic_tests: ["ATLAS-EX-007"]
+    independent_implementations: 2
+    notes: >
+      Validated by executing code in the lab sandbox that attempted to read the service
+      account token path and to reach the metadata endpoint, confirming both are detected
+      and both were correctly blocked by the sandbox configuration.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 90
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=ai_sandbox
+    | where match(syscall_path,"(/etc/(shadow|passwd)|/root/|/var/run/docker\.sock|/proc/1/|/host/|/var/run/secrets/kubernetes\.io)")
+        OR dest_ip IN ("169.254.169.254","169.254.170.2")
+        OR syscall IN ("unshare","setns","mount","ptrace","init_module")
+    | table _time session_id principal.user_id container_id syscall syscall_path dest_ip result

@@ -1,0 +1,23 @@
+# Approved OAuth applications.
+#
+# Used by DE-ATK-0010. Applications are added after review, not after observation.
+# Publisher verification is NOT sufficient grounds for addition: it is obtainable by an
+# adversary and says nothing about what the application does with the scopes it requests.
+
+applications:
+  - app_id: "00000003-0000-0ff1-ce00-000000000000"
+    name: "Office 365 Exchange Online"
+    publisher: "Microsoft"
+    scopes: ["Mail.ReadWrite", "offline_access"]
+    business_owner: "collaboration"
+    reviewed: 2026-06-01
+  - app_id: "d7a5c5e1-0000-4000-a000-000000000001"
+    name: "Contract management integration"
+    publisher: "Example Vendor Ltd"
+    scopes: ["Files.Read.All"]
+    business_owner: "legal"
+    reviewed: 2026-05-14
+    note: >
+      Files.Read.All is broader than this integration needs. Scope reduction is tracked as
+      a finding with a remediation date; the entry documents the accepted risk rather than
+      hiding it.

@@ -1,0 +1,135 @@
+title: DNS Tunnelling - High Query Volume to a Single Zone With High-Entropy Subdomains
+id: cc2a4783-4c71-5124-95a6-e1be5985f1a4
+status: experimental
+description: >
+  Detects a host issuing an unusually large number of queries to a single DNS zone where the
+  subdomain labels have high character entropy and long average length. DNS tunnelling
+  encodes payload data into query names, and that encoding produces label characteristics
+  that ordinary name resolution does not.
+references:
+  - https://attack.mitre.org/techniques/T1071/004/
+  - https://attack.mitre.org/techniques/T1572/
+author: EMO
+date: 2026-07-22
+modified: 2026-08-30
+tags:
+  - attack.command-and-control
+  - attack.exfiltration
+  - attack.t1071.004
+  - attack.t1572
+logsource:
+  category: dns
+detection:
+  selection:
+    query_type:
+      - 'TXT'
+      - 'NULL'
+      - 'CNAME'
+      - 'A'
+      - 'AAAA'
+  condition: selection
+  timeframe: 1h
+falsepositives:
+  - Endpoint security products using DNS for reputation lookups
+  - Content delivery networks with algorithmically generated hostnames
+  - Anti-spam and blocklist lookups
+  - Some cloud service discovery mechanisms
+level: medium
+fields:
+  - src_ip
+  - query
+  - query_type
+  - registrable_domain
+metadata:
+  ref: DE-ATK-0060
+  durability: behavioural
+  adversary_profile: [A, B]
+  platforms: [Network]
+  environment_assumptions:
+    - "DNS resolver query logs with client attribution are collected"
+    - "Known reputation-lookup zones are inventoried so they can be excluded explicitly"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0011, name: Command and Control}
+      - {id: TA0010, name: Exfiltration}
+    techniques:
+      - {id: T1071.004, name: "Application Layer Protocol: DNS"}
+      - {id: T1572, name: "Protocol Tunneling"}
+  telemetry:
+    - source: "DNS resolver"
+      identifier: "Query logs with client attribution"
+      default_state: "partial"
+      enabling_config: "docs/04 §3.2 (Sysmon EID 22) or resolver-side query logging; volume is high, see the cost model in docs/04 §7"
+      fields_used: [src_ip, query, query_type, response_code]
+      volume_class: very-high
+      retention_required_days: 30
+  false_positives:
+    - source: "Security product reputation lookups"
+      frequency: "continuous"
+      discriminator: "The zone belongs to a security vendor and is queried by every host running the agent"
+      handling: "Exclude inventoried reputation zones explicitly; prevalence filtering also suppresses them"
+  tuning:
+    permitted:
+      - "Explicit exclusion of inventoried reputation and telemetry zones"
+      - "Prevalence filtering by proportion of the estate querying the zone"
+    forbidden:
+      - "Do not exclude A and AAAA record types - tunnelling over A records is common precisely because TXT-only monitoring is expected"
+      - "Do not exclude zones because they resolve successfully"
+  severity_model:
+    base_impact: medium
+    confidence: medium
+    modifiers:
+      - "+2 if only one or two hosts query the zone"
+      - "+2 if the initiating process is not the system resolver or a browser"
+      - "+1 if the zone was registered recently"
+      - "+1 if query volume to the zone exceeds the host's total query volume to all other zones"
+  triage:
+    - step: 1
+      question: "How many hosts query this zone, and is it an inventoried reputation service?"
+      data: "Prevalence query, zone inventory"
+      if_yes: "Inventoried or widespread - add to the exclusion inventory and close"
+      if_no: "Continue at elevated priority"
+    - step: 2
+      question: "Which process initiated the queries?"
+      data: "Sysmon EID 22 or EDR DNS telemetry on the host"
+      if_yes: "Non-resolver process - escalate to PB-0004 at P1 and isolate the host"
+      if_no: "Continue"
+    - step: 3
+      question: "What is the total encoded volume, and is it consistent with data transfer?"
+      data: "Sum of query name lengths over the window"
+      if_yes: "Treat as exfiltration; escalate to PB-0010 in parallel and preserve the query record for scoping"
+      if_no: "Block the zone, monitor the host"
+  response:
+    playbook: playbooks/PB-0004-endpoint-malware-execution.md
+    soar_entrypoint: soar.playbooks.command_and_control.handle_dns_tunneling
+    automation_class: contain-with-approval
+  validation:
+    status: validated
+    atomic_tests: ["CUSTOM-C2-002"]
+    independent_implementations: 2
+    notes: >
+      Validated with two DNS tunnelling implementations, one over TXT records and one over
+      A records with base32 encoding, confirming the entropy and volume logic detects both.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 180
+    last_reviewed: 2026-08-30
+  expressiveness:
+    sigma_complete: false
+    reason: "Requires entropy computation over query labels and per-zone aggregation"
+    authoritative_implementation: conversions.splunk
+conversions:
+  splunk: |
+    index=dns earliest=-1h
+    | eval registrable=domain_registrable(query)
+    | eval subdomain=replace(query,"\.".registrable."$","")
+    | eval sub_len=len(subdomain), entropy=shannon_entropy(subdomain)
+    | stats count AS queries, avg(sub_len) AS avg_len, avg(entropy) AS avg_entropy,
+            dc(subdomain) AS distinct_subs, dc(src_ip) AS prevalence
+        by src_ip, registrable
+    | where queries >= 100 AND distinct_subs >= 80 AND avg_len >= 20 AND avg_entropy >= 3.5
+    | lookup known_reputation_zones zone AS registrable OUTPUT vendor
+    | where isnull(vendor)
+    | table src_ip registrable queries distinct_subs avg_len avg_entropy prevalence

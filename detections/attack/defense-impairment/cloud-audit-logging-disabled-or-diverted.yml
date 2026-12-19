@@ -1,0 +1,142 @@
+title: Cloud Audit Logging Disabled, Deleted, or Its Event Selectors Narrowed
+id: cd12ef14-d181-5928-9b65-50f61b56696d
+status: experimental
+description: >
+  Detects operations that stop, delete, or reduce the scope of cloud audit logging across
+  AWS, Azure, and GCP. An adversary who can disable the audit trail erases the record of
+  everything that follows, which makes the disablement event itself the only reliable
+  detection point and gives it disproportionate importance.
+references:
+  - https://attack.mitre.org/techniques/T1562/008/
+author: EMO
+date: 2026-07-10
+modified: 2026-08-30
+tags:
+  - attack.defense-impairment
+  - attack.t1562.008
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection_aws:
+    eventName:
+      - 'StopLogging'
+      - 'DeleteTrail'
+      - 'UpdateTrail'
+      - 'PutEventSelectors'
+      - 'DeleteFlowLogs'
+      - 'DeleteConfigurationRecorder'
+      - 'StopConfigurationRecorder'
+      - 'DeleteDetector'
+      - 'UpdateDetector'
+  selection_azure:
+    operationName:
+      - 'Microsoft.Insights/diagnosticSettings/delete'
+      - 'Microsoft.Insights/diagnosticSettings/write'
+      - 'Microsoft.OperationalInsights/workspaces/delete'
+  selection_gcp:
+    methodName:
+      - 'google.logging.v2.ConfigServiceV2.DeleteSink'
+      - 'google.logging.v2.ConfigServiceV2.UpdateSink'
+      - 'SetIamPolicy'
+  condition: selection_aws or selection_azure or selection_gcp
+falsepositives:
+  - Infrastructure-as-code applying an approved logging configuration change
+  - Account decommissioning
+  - Cost optimisation work reducing data event scope
+level: critical
+fields:
+  - userIdentity.arn
+  - eventName
+  - requestParameters
+  - sourceIPAddress
+metadata:
+  ref: DE-ATK-0040
+  durability: behavioural
+  adversary_profile: [A, B]
+  platforms: [AWS, Azure, GCP]
+  environment_assumptions:
+    - "The audit trail is delivered to a separate log archive account with write-once storage, so that the record of disablement survives"
+    - "Organisation-level trails cannot be disabled from member accounts"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0112, name: Defense Impairment}
+    techniques:
+      - {id: T1562.008, name: "Impair Defenses: Disable or Modify Cloud Logs"}
+  telemetry:
+    - source: "AWS CloudTrail"
+      identifier: "Management events, cloudtrail/config/guardduty sources"
+      default_state: "enabled"
+      enabling_config: "docs/04 §5.1; Object Lock on the delivery bucket is a prerequisite for this detection to be trustworthy"
+      fields_used: [eventName, userIdentity, requestParameters, sourceIPAddress, errorCode]
+      volume_class: very-high
+      retention_required_days: 730
+    - source: "Azure Activity log"
+      identifier: "Diagnostic setting operations"
+      default_state: "enabled"
+      enabling_config: "Export the Activity log to a workspace in a separate subscription"
+      fields_used: [operationName, caller, resourceId]
+      volume_class: high
+      retention_required_days: 730
+  false_positives:
+    - source: "Infrastructure-as-code logging configuration changes"
+      frequency: "monthly"
+      discriminator: "Calling identity is a pipeline role with the provisioning tool user agent and a matching plan in the change record"
+      handling: "Enrich with the pipeline run record at triage; do not suppress this rule"
+  tuning:
+    permitted:
+      - "Correlation-based severity reduction where an attested pipeline run covers the change"
+    forbidden:
+      - "Do not create standing exclusions for any identity, including automation identities"
+      - "Do not exclude UpdateTrail or PutEventSelectors - narrowing a trail is a subtler and more likely adversary action than deleting it"
+  severity_model:
+    base_impact: critical
+    confidence: high
+    modifiers:
+      - "+1 if the calling identity is a user rather than an assumed pipeline role"
+      - "+1 if other alerts fired in the same account within 24 hours"
+      - "-1 where an attested pipeline run covers the change"
+  triage:
+    - step: 1
+      question: "Exactly what changed - was logging stopped, deleted, or narrowed, and for which resources?"
+      data: "requestParameters or the diagnostic setting body"
+      if_yes: "Any reduction in scope is treated as P1"
+      if_no: "Scope increased - verify and close"
+    - step: 2
+      question: "Does an attested pipeline run cover this change?"
+      data: "Pipeline run records, change management"
+      if_yes: "Verify the plan matches the applied change exactly, then close"
+      if_no: "Escalate to PB-0007 at P1; restore logging immediately and treat the identity as compromised"
+    - step: 3
+      question: "What else did this identity do in the window where logging was reduced?"
+      data: "Remaining log sources - VPC flow logs, service-specific logs, the log archive account copy"
+      if_yes: "Reconstruct from surviving sources and scope the incident"
+      if_no: "Assume the gap concealed activity; expand investigation to the whole account"
+  response:
+    playbook: playbooks/PB-0007-cloud-and-container-compromise.md
+    soar_entrypoint: soar.playbooks.defense_impairment.handle_cloud_logging_disabled
+    automation_class: contain-auto
+  validation:
+    status: validated
+    atomic_tests: ["CUSTOM-DI-001"]
+    independent_implementations: 2
+    notes: >
+      Validated in a lab account with StopLogging via the CLI and with PutEventSelectors
+      narrowing a trail via the SDK, confirming both produce events in the organisation
+      trail delivered to the separate archive account.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 90
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=cloudtrail eventName IN ("StopLogging","DeleteTrail","UpdateTrail","PutEventSelectors","DeleteFlowLogs","StopConfigurationRecorder","DeleteConfigurationRecorder","UpdateDetector","DeleteDetector")
+    | table _time userIdentity.arn eventName requestParameters sourceIPAddress userAgent errorCode
+  sentinel_kql: |
+    union AWSCloudTrail, AzureActivity
+    | where EventName in ("StopLogging","DeleteTrail","UpdateTrail","PutEventSelectors")
+         or OperationNameValue has "diagnosticSettings/delete"
+         or OperationNameValue has "diagnosticSettings/write"
+    | project TimeGenerated, Caller = coalesce(UserIdentityArn, Caller), Operation = coalesce(EventName, OperationNameValue), RequestParameters = coalesce(RequestParameters, Properties)

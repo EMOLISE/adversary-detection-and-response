@@ -1,0 +1,130 @@
+title: Volume Shadow Copy Deletion, Backup Catalog Removal, or Boot Recovery Disablement
+id: 477bff23-7483-5103-854f-bd7234a43804
+status: experimental
+description: >
+  Detects the recovery-inhibition steps that immediately precede encryption in extortion
+  intrusions - deleting shadow copies, deleting the backup catalog, disabling Windows
+  recovery, and resizing shadow storage to force deletion. These commands have no routine
+  administrative use and their appearance means encryption is minutes away.
+references:
+  - https://attack.mitre.org/techniques/T1490/
+author: EMO
+date: 2026-07-25
+modified: 2026-08-30
+tags:
+  - attack.impact
+  - attack.t1490
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  selection_vss:
+    CommandLine|contains:
+      - 'vssadmin delete shadows'
+      - 'vssadmin.exe delete shadows'
+      - 'wmic shadowcopy delete'
+      - 'Get-WmiObject Win32_Shadowcopy'
+      - 'Remove-CimInstance -Query'
+      - 'vssadmin resize shadowstorage'
+  selection_recovery:
+    CommandLine|contains:
+      - 'bcdedit /set {default} recoveryenabled no'
+      - 'bcdedit /set {default} bootstatuspolicy ignoreallfailures'
+      - 'wbadmin delete catalog'
+      - 'wbadmin delete systemstatebackup'
+      - 'wbadmin delete backup'
+  condition: selection_vss or selection_recovery
+falsepositives:
+  - Storage administrators reclaiming space on constrained volumes
+  - Backup software maintenance operations
+level: critical
+fields:
+  - Image
+  - CommandLine
+  - User
+  - ParentImage
+  - ComputerName
+metadata:
+  ref: DE-ATK-0065
+  durability: behavioural
+  adversary_profile: [A]
+  platforms: [Windows]
+  environment_assumptions:
+    - "Command-line capture is enabled estate-wide; this is the single most important rule to have working"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0040, name: Impact}
+    techniques:
+      - {id: T1490, name: "Inhibit System Recovery"}
+  telemetry:
+    - source: "Sysmon / Windows Security"
+      identifier: "EID 1 / 4688 with command line"
+      default_state: "disabled"
+      enabling_config: "docs/04 §3.1 - this rule is the strongest single argument for enabling command-line capture"
+      fields_used: [Image, CommandLine, ParentImage, User]
+      volume_class: high
+      retention_required_days: 365
+  false_positives:
+    - source: "Storage space reclamation"
+      frequency: "rare"
+      discriminator: "A change record exists and the operation targets a specific volume during a maintenance window"
+      handling: "Suppress only within an attested change window; the rule should otherwise always fire"
+  tuning:
+    permitted:
+      - "Time-bounded suppression during an attested storage maintenance window"
+    forbidden:
+      - "Do not create any standing exclusion for this rule"
+      - "Do not exclude backup software; ransomware operators routinely impersonate and abuse backup tooling"
+      - "Do not reduce severity"
+  severity_model:
+    base_impact: critical
+    confidence: high
+    modifiers:
+      - "+1 if executed on more than one host within an hour"
+      - "+1 if preceded by security tooling tampering on the same host"
+      - "+1 if the host is a file server, hypervisor, or backup server"
+  triage:
+    - step: 1
+      question: "Is this occurring on more than one host?"
+      data: "Estate-wide aggregation for the last 2 hours"
+      if_yes: "Declare a ransomware incident under PB-0008 immediately; do not complete further triage first"
+      if_no: "Continue, but treat as P1"
+    - step: 2
+      question: "Was there prior security tooling tampering or credential access on this host?"
+      data: "Alert history for the host over 48 hours"
+      if_yes: "Confirmed pre-encryption sequence - isolate immediately and activate PB-0008"
+      if_no: "Continue"
+    - step: 3
+      question: "Does an attested maintenance change cover this?"
+      data: "Change management"
+      if_yes: "Verify scope precisely and close with a record"
+      if_no: "Isolate the host and activate PB-0008"
+  response:
+    playbook: playbooks/PB-0008-ransomware.md
+    soar_entrypoint: soar.playbooks.impact.handle_recovery_inhibition
+    automation_class: contain-auto
+  validation:
+    status: validated
+    atomic_tests: ["T1490-1", "T1490-3", "T1490-5"]
+    independent_implementations: 3
+    notes: >
+      Validated with vssadmin, with a WMI shadow copy deletion, and with bcdedit recovery
+      disablement, confirming all three command families are covered.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 90
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=sysmon EventCode=1
+    | where match(CommandLine,"(?i)(vssadmin(\.exe)?\s+delete\s+shadows|vssadmin(\.exe)?\s+resize\s+shadowstorage|wmic\s+shadowcopy\s+delete|Win32_Shadowcopy.*Delete|bcdedit.*recoveryenabled\s+no|bcdedit.*bootstatuspolicy\s+ignoreallfailures|wbadmin\s+delete\s+(catalog|backup|systemstatebackup))")
+    | table _time host User ParentImage Image CommandLine
+  sentinel_kql: |
+    DeviceProcessEvents
+    | where ProcessCommandLine has_any ("vssadmin delete shadows","vssadmin resize shadowstorage","wmic shadowcopy delete","recoveryenabled no","bootstatuspolicy ignoreallfailures","wbadmin delete catalog","wbadmin delete backup")
+    | project Timestamp, DeviceName, AccountName, InitiatingProcessFileName, ProcessCommandLine
+  elastic: |
+    process where event.type == "start" and
+      process.command_line : ("*vssadmin*delete*shadows*","*wmic*shadowcopy*delete*","*bcdedit*recoveryenabled*no*","*wbadmin*delete*catalog*")

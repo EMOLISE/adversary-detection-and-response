@@ -1,0 +1,127 @@
+title: Model Weights or Artefacts Downloaded From the Registry by an Unexpected Principal
+id: 06610cce-fc31-52e3-9e77-fad0b8746da0
+status: experimental
+description: >
+  Detects download of model artefacts from the model registry or artefact store by a principal
+  that is not a registered serving or training identity. Full model access removes every
+  inference-time control, enables offline adversarial example generation, and constitutes
+  direct intellectual property loss.
+references:
+  - https://atlas.mitre.org/techniques/AML.T0044
+  - https://atlas.mitre.org/techniques/AML.T0035
+author: EMO
+date: 2026-08-01
+modified: 2026-08-30
+tags:
+  - atlas.ai-model-access
+  - atlas.collection
+  - atlas.aml.t0044
+  - atlas.aml.t0035
+logsource:
+  product: ai_platform
+  service: model_registry
+detection:
+  selection:
+    action:
+      - 'model.download'
+      - 'artifact.download'
+      - 'model.export'
+  condition: selection
+falsepositives:
+  - Serving infrastructure pulling models for deployment
+  - Data scientists downloading models for evaluation
+  - Backup processes
+level: high
+fields:
+  - principal
+  - model_name
+  - model_version
+  - artifact_sha256
+  - source_ip
+metadata:
+  ref: DE-ATL-0012
+  durability: behavioural
+  adversary_profile: [D2]
+  platforms: [MLOps]
+  environment_assumptions:
+    - "The model registry emits audit events for artefact access"
+    - "Serving and training identities are registered and distinct from human identities"
+  mitre:
+    framework: atlas
+    version: "current"
+    tactics:
+      - {id: AML.TA0000, name: AI Model Access}
+      - {id: AML.TA0009, name: Collection}
+    techniques:
+      - {id: AML.T0044, name: "Full AI Model Access"}
+      - {id: AML.T0035, name: "AI Artifact Collection"}
+  telemetry:
+    - source: "Model registry"
+      identifier: "DS-40 artefact access events"
+      default_state: "partial"
+      enabling_config: "Enable registry audit logging and forward to the SIEM; many registries log to a local database only"
+      fields_used: [principal, action, model_name, model_version, artifact_sha256, source_ip, bytes]
+      volume_class: low
+      retention_required_days: 730
+  false_positives:
+    - source: "Serving infrastructure pulls"
+      frequency: "continuous"
+      discriminator: "Principal is a registered serving identity and the source is the serving cluster"
+      handling: "Exclude registered serving identities paired with their expected source networks"
+    - source: "Data scientist evaluation downloads"
+      frequency: "weekly"
+      discriminator: "Principal is in the data science group and the model is in a development stage"
+      handling: "Reduce severity for development-stage models; retain full severity for production models"
+  tuning:
+    permitted:
+      - "Exclusion of registered serving identities paired with their networks"
+      - "Severity reduction for development-stage model downloads by the data science group"
+    forbidden:
+      - "Do not exclude production model downloads for any human principal"
+      - "Do not exclude by group membership alone"
+  severity_model:
+    base_impact: high
+    confidence: medium
+    modifiers:
+      - "+2 if the model is production-stage and business critical"
+      - "+2 if the download is followed by an outbound transfer from the same host"
+      - "+1 if the principal has not downloaded models before"
+      - "-1 if the model is development-stage and the principal is a data scientist"
+  triage:
+    - step: 1
+      question: "Is the principal a registered serving or training identity operating from its expected network?"
+      data: "Identity registry, source IP"
+      if_yes: "Close as FP-ServingInfrastructure"
+      if_no: "Continue"
+    - step: 2
+      question: "What is the model's stage and business criticality?"
+      data: "Model registry metadata"
+      if_yes: "Production and business critical - escalate to PB-0010 as potential IP exfiltration"
+      if_no: "Continue at reduced priority"
+    - step: 3
+      question: "Was there an outbound transfer from the downloading host afterwards?"
+      data: "Proxy and endpoint telemetry for the host"
+      if_yes: "Escalate to P1; treat as confirmed model exfiltration"
+      if_no: "Confirm the business purpose with the principal's manager and record"
+  response:
+    playbook: playbooks/PB-0010-data-exfiltration.md
+    soar_entrypoint: soar.playbooks.ai_model_access.handle_model_artifact_download
+    automation_class: enrich
+  validation:
+    status: validated
+    atomic_tests: ["ATLAS-MA-003"]
+    independent_implementations: 2
+    notes: >
+      Validated against the lab registry by downloading a model artefact through the client
+      library and through a direct object store request using registry-issued credentials.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 90
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=mlops sourcetype=model_registry:audit action IN ("model.download","artifact.download","model.export")
+    | lookup serving_identities principal OUTPUT serving_identity expected_network
+    | where isnull(serving_identity) OR NOT cidrmatch(expected_network, source_ip)
+    | lookup model_metadata model AS model_name OUTPUT stage criticality
+    | table _time principal source_ip model_name model_version stage criticality artifact_sha256

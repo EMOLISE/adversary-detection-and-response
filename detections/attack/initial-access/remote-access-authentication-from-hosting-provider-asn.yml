@@ -1,0 +1,148 @@
+title: Successful Remote Access Authentication From a Hosting or Anonymising Provider Network
+id: 3c90f953-f3f6-5f22-88ab-31856e63ea7a
+status: experimental
+description: >
+  Detects successful authentication to remote access services from an address belonging to
+  a hosting provider, VPS operator, commercial VPN, or anonymising network, where the
+  authenticating principal has no history of access from that provider class. Adversaries
+  overwhelmingly source interactive access from rented infrastructure; ordinary employees
+  overwhelmingly do not.
+references:
+  - https://attack.mitre.org/techniques/T1078/
+  - https://attack.mitre.org/techniques/T1133/
+author: EMO
+date: 2026-06-21
+modified: 2026-08-30
+tags:
+  - attack.initial-access
+  - attack.defense-evasion
+  - attack.t1078
+  - attack.t1133
+logsource:
+  product: azure
+  service: signinlogs
+detection:
+  selection:
+    ResultType: '0'
+  condition: selection
+falsepositives:
+  - Employees using commercial VPN products on personal devices
+  - Travelling staff routed through cloud-hosted corporate egress
+  - Legitimate automation running in cloud infrastructure under a user principal
+level: high
+fields:
+  - UserPrincipalName
+  - IPAddress
+  - ASN
+  - AppDisplayName
+  - DeviceDetail
+  - ConditionalAccessStatus
+metadata:
+  ref: DE-ATK-0007
+  durability: behavioural
+  adversary_profile: [A, B]
+  platforms: [Entra ID, Okta, VPN]
+  environment_assumptions:
+    - "An ASN classification enrichment source is available"
+    - "A 30-day per-principal source baseline is maintained"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0001, name: Initial Access}
+    techniques:
+      - {id: T1078, name: "Valid Accounts"}
+      - {id: T1133, name: "External Remote Services"}
+  telemetry:
+    - source: "Entra ID"
+      identifier: "SigninLogs (interactive and non-interactive)"
+      default_state: "partial"
+      enabling_config: "Enable NonInteractiveUserSignInLogs and ServicePrincipalSignInLogs diagnostic categories"
+      fields_used: [UserPrincipalName, IPAddress, ResultType, AppDisplayName, DeviceDetail, AuthenticationRequirement]
+      volume_class: high
+      retention_required_days: 365
+    - source: "ASN enrichment"
+      identifier: "IP to ASN and provider classification"
+      default_state: "not-present"
+      enabling_config: "Provision an ASN/provider classification feed to the enrichment layer"
+      fields_used: [asn, asn_type]
+      volume_class: low
+      retention_required_days: 365
+  false_positives:
+    - source: "Consumer VPN use by employees"
+      frequency: "daily at low volume"
+      discriminator: "Device is enrolled and compliant; the principal has a history of the same provider; the session satisfies device-based conditional access"
+      handling: "Weight device compliance heavily; alert only where the device is unknown or non-compliant"
+    - source: "Cloud-hosted automation under a user principal"
+      frequency: "continuous"
+      discriminator: "Consistent source address, non-interactive sign-in, service-like application"
+      handling: "Convert these principals to service principals; until then, exclude the specific address and principal pair, not the ASN"
+  tuning:
+    permitted:
+      - "Exclusion of specific principal and source address pairs for documented automation"
+      - "Suppression where the device is enrolled, compliant, and the principal has 30 days of history with that provider"
+    forbidden:
+      - "Do not exclude an entire hosting ASN; that is where adversary infrastructure lives"
+      - "Do not exclude on the basis of successful MFA alone - token theft and MFA fatigue both produce successful MFA"
+  severity_model:
+    base_impact: high
+    confidence: medium
+    modifiers:
+      - "+1 if the principal is privileged"
+      - "+1 if the device is unknown or non-compliant"
+      - "+1 if a mail-forwarding rule or MFA method change follows within 60 minutes"
+      - "+1 if the same principal authenticated from a geographically inconsistent location within 4 hours"
+      - "-1 if the device is enrolled and compliant and the provider is in the principal's 30-day baseline"
+  triage:
+    - step: 1
+      question: "Is the device enrolled and compliant, and does the principal have prior history from this provider?"
+      data: "DeviceDetail, 30-day per-principal source baseline"
+      if_yes: "Reduce priority; confirm with the user out of band and close as FP-PersonalVPN"
+      if_no: "Continue"
+    - step: 2
+      question: "Were any identity-persistence actions taken after the sign-in - MFA method added, forwarding rule created, OAuth consent granted, password changed?"
+      data: "Entra audit log and M365 unified audit log for the principal, 4 hours after sign-in"
+      if_yes: "Escalate to PB-0003 as confirmed account takeover; revoke sessions immediately"
+      if_no: "Continue"
+    - step: 3
+      question: "Did the principal access resources inconsistent with their role?"
+      data: "Application access and file access telemetry"
+      if_yes: "Escalate to PB-0003"
+      if_no: "Contact the user to confirm the session; if unconfirmed within SLA, revoke sessions and reset"
+  response:
+    playbook: playbooks/PB-0003-credential-compromise.md
+    soar_entrypoint: soar.playbooks.initial_access.handle_suspicious_signin
+    automation_class: contain-with-approval
+  validation:
+    status: logic-reviewed
+    atomic_tests: []
+    independent_implementations: 0
+    notes: >
+      Logic validated against replayed sign-in logs with synthetic ASN enrichment.
+      Live testing would require authenticating a real principal from rented
+      infrastructure, which was out of scope.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 180
+    last_reviewed: 2026-08-30
+  expressiveness:
+    sigma_complete: false
+    reason: "Requires enrichment-time ASN classification and a per-principal historical baseline"
+    authoritative_implementation: conversions.sentinel_kql
+conversions:
+  sentinel_kql: |
+    let lookback = 30d;
+    let baseline = SigninLogs
+      | where TimeGenerated between (ago(lookback) .. ago(1d)) and ResultType == 0
+      | extend ASN = tostring(parse_json(tostring(AutonomousSystemNumber)))
+      | summarize by UserPrincipalName, ASN;
+    SigninLogs
+    | where TimeGenerated > ago(1d) and ResultType == 0
+    | extend ASN = tostring(AutonomousSystemNumber)
+    | lookup kind=leftouter asn_classification on ASN
+    | where ProviderClass in ("hosting","vpn","proxy","tor")
+    | join kind=leftanti baseline on UserPrincipalName, ASN
+    | extend DeviceCompliant = tostring(parse_json(tostring(DeviceDetail)).isCompliant)
+    | extend Severity = case(DeviceCompliant == "true", "Medium", "High")
+    | project TimeGenerated, UserPrincipalName, IPAddress, ASN, ProviderClass,
+              AppDisplayName, DeviceCompliant, Severity

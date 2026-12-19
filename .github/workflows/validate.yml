@@ -1,0 +1,28 @@
+name: Rule Validation
+
+on:
+  push:
+    paths: ['detections/**', 'tools/**', '.github/workflows/validate.yml']
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Validate rule schema and metadata
+        run: python tools/validate_rules.py --strict
+      - name: Check for duplicate rule IDs
+        run: python tools/validate_rules.py --check-ids
+      - name: Verify generated docs are current
+        run: |
+          python tools/generate_docs.py
+          git diff --exit-code docs/appendix-c-rule-catalog.md \
+                               docs/appendix-d-technique-index.md \
+                               docs/appendix-e-coverage-tables.md

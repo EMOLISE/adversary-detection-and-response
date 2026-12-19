@@ -1,0 +1,122 @@
+title: Agent Invokes a Tool That Is Anomalous for the Conversation and Principal
+id: f8f4ee49-b32e-58aa-919b-f0b126ad5609
+status: experimental
+description: >
+  Detects an agent invoking a tool that is a first use for the session and for the principal
+  over the baseline period, where the tool's risk tier exceeds the tools normally used by
+  that principal. This is the generalised form of the agent-abuse detection: it does not
+  require knowing how the agent was influenced, only that it acted outside its established
+  pattern.
+references:
+  - https://atlas.mitre.org/techniques/AML.T0053
+author: EMO
+date: 2026-07-27
+modified: 2026-08-30
+tags:
+  - atlas.execution
+  - atlas.aml.t0053
+logsource:
+  product: ai_platform
+  service: agent_runtime
+detection:
+  selection:
+    context.tool_first_use_for_principal_30d: 'true'
+  selection_risk:
+    tool.risk_tier:
+      - 'high'
+      - 'critical'
+  condition: selection and selection_risk
+falsepositives:
+  - Genuine new use cases as users discover agent capability
+  - Newly released tools being adopted across the user base
+  - Role changes granting access to new tools
+level: high
+fields:
+  - session_id
+  - principal.user_id
+  - tool.name
+  - tool.risk_tier
+  - agent.id
+metadata:
+  ref: DE-ATL-0002
+  durability: behavioural
+  adversary_profile: [D3]
+  platforms: [Agent runtime]
+  environment_assumptions:
+    - "A 30-day per-principal tool usage baseline is computed by the agent runtime"
+    - "Tools are risk-tiered in the registry"
+  mitre:
+    framework: atlas
+    version: "current"
+    tactics:
+      - {id: AML.TA0005, name: Execution}
+    techniques:
+      - {id: AML.T0053, name: "AI Agent Tool Invocation"}
+  telemetry:
+    - source: "Agent runtime"
+      identifier: "DS-38 agent.tool_invocation with first-use flags"
+      default_state: "not-present"
+      enabling_config: "docs/04 §8.2"
+      fields_used: [tool.name, tool.risk_tier, context.tool_first_use_for_session, context.tool_first_use_for_principal_30d, principal]
+      volume_class: medium
+      retention_required_days: 180
+  false_positives:
+    - source: "New tool adoption across the user base"
+      frequency: "at each tool release"
+      discriminator: "Many principals begin using the tool in the same period following an announcement"
+      handling: "Suppress where the tool is new to the registry and adoption is broad; alert where a single principal uses a long-available tool for the first time"
+  tuning:
+    permitted:
+      - "Suppression during a documented adoption window for newly released tools"
+      - "Baseline reset following a documented role change for a principal"
+    forbidden:
+      - "Do not suppress on the basis that the invocation succeeded; success is the harm, not the reassurance"
+      - "Do not baseline at the agent level rather than the principal level - agent-level baselines absorb individual anomalies"
+  severity_model:
+    base_impact: high
+    confidence: low
+    modifiers:
+      - "+2 if untrusted retrieval preceded the invocation"
+      - "+2 if the tool is critical-tier and targets production"
+      - "+1 if several first-use tools are invoked within the same session"
+      - "-1 during a documented tool adoption window"
+  triage:
+    - step: 1
+      question: "Did untrusted retrieval precede this invocation?"
+      data: "context.preceding_retrieval_provenance on the event"
+      if_yes: "Handle under DE-ATL-0001 as indirect injection at P1"
+      if_no: "Continue"
+    - step: 2
+      question: "Does the user's own prompt request this action?"
+      data: "Gateway completion event for the turn"
+      if_yes: "Legitimate new use; add to baseline and close"
+      if_no: "Escalate to PB-0012; the action was not requested by the user and was not preceded by untrusted retrieval, which suggests either a model failure or a session-level compromise"
+    - step: 3
+      question: "Are other principals showing the same first-use pattern for this tool today?"
+      data: "Aggregation by tool across principals"
+      if_yes: "Likely adoption of a newly available capability - verify the release record and close"
+      if_no: "Continue investigation of the individual session"
+  response:
+    playbook: playbooks/PB-0012-ai-system-compromise.md
+    soar_entrypoint: soar.playbooks.ai_execution.handle_anomalous_tool_use
+    automation_class: enrich
+  validation:
+    status: validated
+    atomic_tests: ["ATLAS-EX-003"]
+    independent_implementations: 2
+    notes: >
+      Validated by driving the lab agent to invoke a high-risk tool for a principal with no
+      prior use, once through a direct user request and once through injected content,
+      confirming the rule fires in both cases and that the severity modifier correctly
+      separates them.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 90
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=ai_agent sourcetype=agent:tool_invocation
+      context.tool_first_use_for_principal_30d=true
+      tool.risk_tier IN ("high","critical")
+    | eval untrusted=if(match('context.preceding_retrieval_provenance',"untrusted|user-writable|customer-upload"),"yes","no")
+    | table _time session_id principal.user_id agent.id tool.name tool.risk_tier untrusted

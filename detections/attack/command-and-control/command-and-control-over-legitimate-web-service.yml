@@ -1,0 +1,137 @@
+title: Non-Browser Process Communicating With a Collaboration or Code-Hosting Service API
+id: 35b55295-8178-5f9b-bcc0-a17c733f5a50
+status: experimental
+description: >
+  Detects a process that is not a browser or an approved client communicating with the APIs
+  of collaboration, code hosting, or file sharing services. Adversaries use these services
+  as command and control channels because the destinations are universally allowed and the
+  traffic is TLS-encrypted to a reputable host; the discriminator is the initiating process,
+  not the destination.
+references:
+  - https://attack.mitre.org/techniques/T1102/
+author: EMO
+date: 2026-07-23
+modified: 2026-08-30
+tags:
+  - attack.command-and-control
+  - attack.t1102
+logsource:
+  category: network_connection
+detection:
+  selection_dest:
+    DestinationHostname|contains:
+      - 'api.telegram.org'
+      - 'discord.com/api'
+      - 'discordapp.com/api'
+      - 'api.github.com'
+      - 'raw.githubusercontent.com'
+      - 'gist.githubusercontent.com'
+      - 'api.dropboxapi.com'
+      - 'content.dropboxapi.com'
+      - 'graph.microsoft.com'
+      - 'slack.com/api'
+      - 'pastebin.com/raw'
+      - 'api.trello.com'
+      - 'api.notion.com'
+  filter_browsers:
+    Image|endswith:
+      - '\chrome.exe'
+      - '\msedge.exe'
+      - '\firefox.exe'
+      - '\brave.exe'
+      - '\Teams.exe'
+      - '\slack.exe'
+      - '\Code.exe'
+      - '\git.exe'
+      - '\OneDrive.exe'
+  condition: selection_dest and not filter_browsers
+falsepositives:
+  - Developer tooling and CI agents using code-hosting APIs
+  - Applications integrating with collaboration platforms
+  - Package managers fetching from code-hosting raw endpoints
+level: high
+fields:
+  - Image
+  - DestinationHostname
+  - User
+  - ComputerName
+metadata:
+  ref: DE-ATK-0062
+  durability: behavioural
+  adversary_profile: [A, B]
+  platforms: [Windows, Linux]
+  environment_assumptions:
+    - "Network connection telemetry attributes connections to the initiating process"
+    - "Approved integration clients are inventoried"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0011, name: Command and Control}
+    techniques:
+      - {id: T1102, name: "Web Service"}
+  telemetry:
+    - source: "Sysmon"
+      identifier: "Event ID 3 (NetworkConnect) with process attribution"
+      default_state: "not-installed"
+      enabling_config: "docs/04 §3.2 - the scoped NetworkConnect rule group covers interpreters and user-writable paths, which is where this technique appears"
+      fields_used: [Image, DestinationHostname, DestinationPort, User]
+      volume_class: high
+      retention_required_days: 90
+  false_positives:
+    - source: "Developer tooling and CI agents"
+      frequency: "continuous in engineering"
+      discriminator: "Host is in the engineering or build asset group and the process is a known development tool"
+      handling: "Scope out engineering and build asset groups, or extend the approved client list for those groups only"
+  tuning:
+    permitted:
+      - "Asset-group-scoped extension of the approved client list for engineering and build hosts"
+    forbidden:
+      - "Do not exclude by destination - the destinations are legitimate services and excluding them defeats the rule"
+      - "Do not exclude PowerShell, python, or curl; they are the most common clients for this technique"
+  severity_model:
+    base_impact: high
+    confidence: medium
+    modifiers:
+      - "+2 if the initiating process is an interpreter, a LOLBin, or an unsigned binary"
+      - "+2 if the process runs from a user-writable path"
+      - "+1 if the connections show periodicity consistent with polling"
+      - "-2 if the host is in the engineering asset group and the process is an inventoried development tool"
+  triage:
+    - step: 1
+      question: "What process initiated the connection, and is it signed and inventoried?"
+      data: "Image path, signature, software inventory"
+      if_yes: "Inventoried development or integration client on an appropriate host - close"
+      if_no: "Continue at high priority"
+    - step: 2
+      question: "Does the connection pattern show polling periodicity?"
+      data: "Connection timing over 24 hours"
+      if_yes: "Treat as an active command and control channel - isolate and escalate to PB-0004 at P1"
+      if_no: "Continue"
+    - step: 3
+      question: "What content was transferred, where TLS inspection is available?"
+      data: "Proxy content or byte volumes"
+      if_yes: "Use the content to scope the intrusion; preserve for evidence"
+      if_no: "Use byte volumes to assess exfiltration risk; escalate to PB-0010 if substantial outbound volume is present"
+  response:
+    playbook: playbooks/PB-0004-endpoint-malware-execution.md
+    soar_entrypoint: soar.playbooks.command_and_control.handle_web_service_c2
+    automation_class: contain-with-approval
+  validation:
+    status: validated
+    atomic_tests: ["T1102.002-1", "CUSTOM-C2-004"]
+    independent_implementations: 2
+    notes: >
+      Validated with a PowerShell client polling a code-hosting raw endpoint and with a
+      Python client using a messaging platform API, confirming process-based detection is
+      independent of the service used.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 180
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=sysmon EventCode=3
+    | search DestinationHostname IN ("api.telegram.org","*discord.com/api*","api.github.com","raw.githubusercontent.com","gist.githubusercontent.com","*dropboxapi.com","slack.com/api","pastebin.com/raw","api.trello.com","api.notion.com")
+    | search NOT Image IN ("*\\chrome.exe","*\\msedge.exe","*\\firefox.exe","*\\Teams.exe","*\\slack.exe","*\\Code.exe","*\\git.exe","*\\OneDrive.exe")
+    | table _time host User Image DestinationHostname DestinationPort

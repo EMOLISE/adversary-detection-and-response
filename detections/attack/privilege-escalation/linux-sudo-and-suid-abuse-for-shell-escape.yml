@@ -1,0 +1,136 @@
+title: Linux Privilege Escalation via sudo or SUID Binary Shell Escape
+id: 37dfbe74-f2d0-5bb3-b381-524fc0605f58
+status: experimental
+description: >
+  Detects execution of binaries commonly used to escape to a privileged shell when they are
+  invoked through sudo or when running with an elevated effective UID via the SUID bit.
+  The escalation depends on a small set of interpreters and utilities offering a shell
+  escape, which makes the binary set a stable invariant even as the specific misconfiguration
+  varies.
+references:
+  - https://attack.mitre.org/techniques/T1548/003/
+  - https://attack.mitre.org/techniques/T1548/001/
+author: EMO
+date: 2026-07-03
+modified: 2026-08-30
+tags:
+  - attack.privilege-escalation
+  - attack.t1548.003
+  - attack.t1548.001
+logsource:
+  product: linux
+  service: auditd
+detection:
+  selection_escape_binaries:
+    exe|endswith:
+      - '/vim'
+      - '/vi'
+      - '/nano'
+      - '/less'
+      - '/more'
+      - '/man'
+      - '/find'
+      - '/awk'
+      - '/gawk'
+      - '/perl'
+      - '/python3'
+      - '/ruby'
+      - '/tar'
+      - '/zip'
+      - '/env'
+      - '/nmap'
+      - '/ftp'
+      - '/tcpdump'
+  selection_privileged:
+    euid: '0'
+  selection_not_root_user:
+    auid|gte: 1000
+  condition: selection_escape_binaries and selection_privileged and selection_not_root_user
+falsepositives:
+  - Administrators using sudo with an editor for legitimate configuration work
+  - Backup scripts invoking tar with elevated privilege
+  - Package build processes
+level: medium
+fields:
+  - exe
+  - argv
+  - auid
+  - uid
+  - euid
+metadata:
+  ref: DE-ATK-0028
+  durability: technique
+  adversary_profile: [A, B]
+  platforms: [Linux]
+  environment_assumptions:
+    - "auditd execve auditing captures auid and euid"
+    - "Administrative access is through named accounts with sudo rather than shared root"
+  mitre:
+    framework: attack
+    version: "19"
+    tactics:
+      - {id: TA0004, name: Privilege Escalation}
+    techniques:
+      - {id: T1548.003, name: "Abuse Elevation Control Mechanism: Sudo and Sudo Caching"}
+      - {id: T1548.001, name: "Abuse Elevation Control Mechanism: Setuid and Setgid"}
+  telemetry:
+    - source: "auditd"
+      identifier: "execve records with auid, uid and euid"
+      default_state: "partial"
+      enabling_config: "docs/04 §4.1 proc_exec and priv_change rules"
+      fields_used: [exe, argv, auid, uid, euid, ppid, key]
+      volume_class: high
+      retention_required_days: 90
+  false_positives:
+    - source: "Administrative editing with sudo"
+      frequency: "daily"
+      discriminator: "The invocation targets a configuration file path and no subsequent shell is spawned from the editor"
+      handling: "Correlate with a subsequent shell process whose parent is the escape binary; alert on the pair"
+    - source: "Backup scripts with elevated tar"
+      frequency: "daily, scheduled"
+      discriminator: "Parent is the backup scheduler and the argument set matches the documented backup invocation"
+      handling: "Exclude by parent binary plus argument pattern"
+  tuning:
+    permitted:
+      - "Exclusion by parent binary plus exact argument pattern for scheduled backup jobs"
+    forbidden:
+      - "Do not exclude sudo usage by administrators; a compromised administrator account is the expected path"
+      - "Do not remove find, awk, or perl from the binary list - they are the most commonly abused escapes"
+  severity_model:
+    base_impact: medium
+    confidence: low
+    modifiers:
+      - "+2 if a shell process is spawned with the escape binary as its parent"
+      - "+1 if the host is production or tier-0"
+      - "+1 if the invoking account has no prior sudo history on this host"
+  triage:
+    - step: 1
+      question: "Did a shell process appear with the escape binary as its parent?"
+      data: "Process ancestry from auditd records"
+      if_yes: "Confirmed shell escape - escalate to PB-0004 and preserve the session history"
+      if_no: "Likely legitimate use; continue"
+    - step: 2
+      question: "Does the invoking account normally use sudo on this host?"
+      data: "90-day sudo history for the account and host"
+      if_yes: "Verify with the account owner and close"
+      if_no: "Escalate to Tier 2; an account using sudo for the first time on a production host warrants review"
+  response:
+    playbook: playbooks/PB-0004-endpoint-malware-execution.md
+    soar_entrypoint: soar.playbooks.privilege_escalation.handle_linux_shell_escape
+    automation_class: enrich
+  validation:
+    status: validated
+    atomic_tests: ["T1548.003-1", "CUSTOM-PE-002"]
+    independent_implementations: 2
+    notes: >
+      Validated with a find -exec shell escape under sudo and with an SUID-marked python
+      interpreter spawning a shell, confirming both the sudo and SUID paths.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 180
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=linux sourcetype=linux:audit type=EXECVE euid=0 auid>=1000
+    | where match(exe,"/(vim|vi|nano|less|more|man|find|g?awk|perl|python3|ruby|tar|zip|env|nmap|ftp|tcpdump)$")
+    | table _time host auid uid euid exe argv ppid

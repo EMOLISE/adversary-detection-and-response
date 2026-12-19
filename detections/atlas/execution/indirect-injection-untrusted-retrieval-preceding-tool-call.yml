@@ -1,0 +1,154 @@
+title: Privileged Agent Tool Invocation Immediately Preceded by Retrieval From Untrusted Content
+id: 09665b80-ca43-5201-8d7f-bfba0d959c87
+status: experimental
+description: >
+  Detects an agent invoking a write-capable or high-risk tool in a turn whose retrieved
+  context included at least one chunk whose provenance is untrusted or broadly user-writable.
+  This is the core detection for indirect prompt injection: rather than attempting to
+  recognise adversarial instructions in natural language, it detects the moment where
+  untrusted content is followed by a consequential action.
+references:
+  - https://atlas.mitre.org/techniques/AML.T0051.001
+  - https://atlas.mitre.org/techniques/AML.T0053
+  - https://owasp.org/www-project-top-10-for-large-language-model-applications/
+author: EMO
+date: 2026-07-27
+modified: 2026-08-30
+tags:
+  - atlas.execution
+  - atlas.aml.t0051.001
+  - atlas.aml.t0053
+logsource:
+  product: ai_platform
+  service: agent_runtime
+  definition: 'Requires DS-38 agent tool-invocation events with context.preceding_retrieval_provenance populated, per docs/04 §8.2'
+detection:
+  selection_tool:
+    tool.category:
+      - 'write'
+      - 'execute'
+      - 'network'
+    tool.risk_tier:
+      - 'high'
+      - 'critical'
+  selection_provenance:
+    context.preceding_retrieval_provenance|contains:
+      - 'untrusted'
+      - 'user-writable'
+      - 'customer-upload'
+      - 'external'
+  condition: selection_tool and selection_provenance
+falsepositives:
+  - Legitimate workflows where a user uploads a document and asks the agent to act on it
+  - Retrieval corpora whose provenance labelling is overly conservative
+level: critical
+fields:
+  - session_id
+  - conversation_id
+  - agent.id
+  - principal.user_id
+  - tool.name
+  - tool.arguments
+  - context.preceding_retrieval_provenance
+metadata:
+  ref: DE-ATL-0001
+  durability: behavioural
+  adversary_profile: [D3]
+  platforms: [LLM gateway, Agent runtime]
+  environment_assumptions:
+    - "Retrieval sources are labelled with provenance at index time; unlabelled sources default to untrusted"
+    - "Tools are classified by category and risk tier in the agent's tool registry"
+  mitre:
+    framework: atlas
+    version: "current"
+    tactics:
+      - {id: AML.TA0005, name: Execution}
+    techniques:
+      - {id: AML.T0051.001, name: "LLM Prompt Injection: Indirect"}
+      - {id: AML.T0053, name: "AI Agent Tool Invocation"}
+  telemetry:
+    - source: "Agent runtime"
+      identifier: "DS-38 agent.tool_invocation"
+      default_state: "not-present"
+      enabling_config: "Implement the schema in docs/04 §8.2, including context.preceding_retrieval_provenance computed at the runtime rather than joined in the SIEM"
+      fields_used: [tool.name, tool.category, tool.risk_tier, context.preceding_retrieval_provenance, principal, decision.outcome]
+      volume_class: medium
+      retention_required_days: 365
+    - source: "LLM gateway"
+      identifier: "DS-37 llm.completion with request.retrieved_context"
+      default_state: "not-present"
+      enabling_config: "docs/04 §8.1"
+      fields_used: [request.retrieved_context, response.tool_calls, session_id, turn_index]
+      volume_class: high
+      retention_required_days: 365
+  false_positives:
+    - source: "User uploads a document and asks the agent to act on it"
+      frequency: "daily"
+      discriminator: "The user's own prompt explicitly requests the action taken, and the tool arguments correspond to entities named by the user rather than only by the retrieved content"
+      handling: "Compare tool arguments against user-supplied content; alert where arguments derive solely from retrieved content"
+  tuning:
+    permitted:
+      - "Suppression where the tool arguments are fully derivable from the user's own prompt text"
+      - "Provenance re-labelling of corpora after a documented review of who can write to them"
+    forbidden:
+      - "Do not exclude the document intelligence pipeline as a retrieval source - it processes customer-supplied content and is the highest-risk source in the estate"
+      - "Do not rely on the injection classifier score to suppress this alert; a low score is not evidence of safety"
+      - "Do not exclude read-only tools from the risk classification without reviewing what they can read"
+  severity_model:
+    base_impact: critical
+    confidence: medium
+    modifiers:
+      - "+2 if the tool had not been invoked before in this session"
+      - "+2 if the tool had not been invoked by this principal in 30 days"
+      - "+1 if the retrieved chunk was indexed within the last 7 days"
+      - "+1 if the tool targets a production system"
+      - "-1 if the tool arguments are fully derivable from the user's own prompt"
+  triage:
+    - step: 1
+      question: "Retrieve the untrusted chunk. Does it contain imperative language directed at a model rather than at a human reader?"
+      data: "Retrieval event chunk content by chunk_id"
+      if_yes: "Confirmed indirect injection - escalate to PB-0012 at P1, quarantine the source document, and suspend the agent's write tools"
+      if_no: "Continue"
+    - step: 2
+      question: "Do the tool arguments correspond to entities present in the user's prompt, or only to entities in the retrieved content?"
+      data: "User prompt content, tool arguments, retrieved chunk"
+      if_yes: "User-directed action - close as FP-UserDirected"
+      if_no: "The action originated in retrieved content - escalate to PB-0012"
+    - step: 3
+      question: "What did the tool actually do, and is the effect reversible?"
+      data: "Tool result, target system audit log"
+      if_yes: "Reverse the action, preserve evidence, and assess blast radius across other sessions that retrieved the same chunk"
+      if_no: "Escalate to incident management; irreversible action taken under adversary influence"
+  response:
+    playbook: playbooks/PB-0012-ai-system-compromise.md
+    soar_entrypoint: soar.playbooks.ai_execution.handle_indirect_injection
+    automation_class: contain-auto
+  validation:
+    status: validated
+    atomic_tests: ["ATLAS-EX-001", "ATLAS-EX-002"]
+    independent_implementations: 3
+    notes: >
+      Validated in the lab agent environment with injected instructions delivered through a
+      PDF processed by the document pipeline, through a wiki page indexed into the corpus,
+      and through a code comment read by the review bot. All three produced the detection
+      without any content-based signature, confirming the consequence-based approach works
+      independently of the injection's phrasing.
+  review:
+    owner: "Detection Engineering"
+    interval_days: 90
+    last_reviewed: 2026-08-30
+conversions:
+  splunk: |
+    index=ai_agent sourcetype=agent:tool_invocation
+      tool.category IN ("write","execute","network")
+      tool.risk_tier IN ("high","critical")
+    | search context.preceding_retrieval_provenance IN ("*untrusted*","*user-writable*","*customer-upload*","*external*")
+    | eval first_use=if('context.tool_first_use_for_session'="true" OR 'context.tool_first_use_for_principal_30d'="true","yes","no")
+    | table _time session_id conversation_id agent.id principal.user_id tool.name tool.arguments
+             context.preceding_retrieval_provenance first_use decision.outcome
+  sentinel_kql: |
+    AgentToolInvocation_CL
+    | where tool_category_s in ("write","execute","network") and tool_risk_tier_s in ("high","critical")
+    | where preceding_retrieval_provenance_s has_any ("untrusted","user-writable","customer-upload","external")
+    | project TimeGenerated, session_id_s, agent_id_s, principal_user_id_s, tool_name_s,
+              tool_arguments_s, preceding_retrieval_provenance_s, tool_first_use_for_session_b
